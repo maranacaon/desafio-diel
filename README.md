@@ -12,13 +12,13 @@ O primeiro marco inicializa o monorepo com:
 - endpoint inicial `GET /health`;
 - interface visual inicial preparada para receber o dashboard.
 
-Os arquivos de apoio do desafio (PDF, `cadastro.json` e `telemetrias.jsonl`) ficam fora do repositório, em `Desafio-Tecnico-Dev-Fullstack-Senior-Diel/`, e são ignorados pelo Git.
-
 ## Como executar
 
 Requisitos: Node.js 22+, npm 10+ e Docker.
 
 ```bash
+cp .env.example .env
+docker compose up -d
 npm install
 npm run dev
 ```
