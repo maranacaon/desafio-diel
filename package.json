@@ -1,0 +1,15 @@
+{
+  "name": "celsius-360-challenge",
+  "private": true,
+  "version": "0.1.0",
+  "workspaces": [
+    "apps/*"
+  ],
+  "scripts": {
+    "dev": "npm run dev --workspace=@celsius/frontend",
+    "dev:backend": "npm run start:dev --workspace=@celsius/backend",
+    "build": "npm run build --workspaces",
+    "test": "npm run test --workspaces"
+  }
+}
+
