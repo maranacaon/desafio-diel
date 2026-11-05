@@ -9,6 +9,8 @@
     "dev": "npm run dev --workspace=@celsius/frontend",
     "dev:backend": "npm run start:dev --workspace=@celsius/backend",
     "build": "npm run build --workspaces",
+    "db:migrate": "npm run db:migrate --workspace=@celsius/backend",
+    "db:seed": "npm run db:seed --workspace=@celsius/backend",
     "test": "npm run test --workspaces"
   }
 }
