@@ -13,8 +13,36 @@
 }
 
 .login-brand {
-  background: radial-gradient(ellipse at 100% 100%, #42b6cd 0%, transparent 42%),
-    linear-gradient(125deg, #302a88 0%, #17144a 72%);
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  background: linear-gradient(125deg, #302a88 0%, #17144a 72%);
+}
+
+.login-brand::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: -35%;
+  background: radial-gradient(ellipse at 80% 80%, #42b6cd 0%, transparent 42%);
+  animation: login-glow 16s ease-in-out infinite alternate;
+  pointer-events: none;
+}
+
+@keyframes login-glow {
+  from {
+    transform: translate(0, 0);
+  }
+
+  to {
+    transform: translate(-20%, -16%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .login-brand::before {
+    animation: none;
+  }
 }
 
 @layer base {
