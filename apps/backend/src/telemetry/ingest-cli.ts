@@ -1,0 +1,51 @@
+import { resolve } from 'node:path';
+import { createClient } from 'redis';
+import { createPool } from '../database/db';
+import { ingest } from './ingest';
+
+function integerSetting(name: string, fallback: number, min: number, max: number): number {
+  const raw = process.env[name];
+  if (raw === undefined) return fallback;
+
+  const value = Number(raw);
+  if (!Number.isInteger(value) || value < min || value > max) {
+    throw new Error(`${name} deve ser um inteiro entre ${min} e ${max}.`);
+  }
+
+  return value;
+}
+
+async function main(): Promise<void> {
+  const path = process.env.TELEMETRIA_PATH;
+  const url = process.env.REDIS_URL;
+
+  if (!path || !url) throw new Error('Configure TELEMETRIA_PATH e REDIS_URL no .env.');
+
+  const options = {
+    path: resolve(path),
+    batchSize: integerSetting('INGEST_BATCH_SIZE', 500, 1, 5000),
+    delayMs: integerSetting('INGEST_DELAY_MS', 0, 0, 60000),
+    cachePrefix: process.env.INGEST_CACHE_PREFIX ?? 'celsius:telemetry',
+  };
+
+  if (!options.cachePrefix) throw new Error('INGEST_CACHE_PREFIX não pode estar vazio.');
+
+  const pool = createPool();
+  const redis = createClient({ url });
+
+  redis.on('error', (error) => console.error('Erro Redis:', error));
+
+  try {
+    await redis.connect();
+    const count = await ingest(pool, redis, options);
+    console.log(`Ingestão concluída: ${count} pacotes processados.`);
+  } finally {
+    if (redis.isOpen) await redis.quit();
+    await pool.end();
+  }
+}
+
+main().catch((error: unknown) => {
+  console.error('Falha na ingestão:', error);
+  process.exitCode = 1;
+});

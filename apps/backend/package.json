@@ -8,12 +8,15 @@
     "start:dev": "nest start --watch",
     "db:migrate": "node --env-file=../../.env -r ts-node/register src/database/migrate.ts",
     "db:seed": "node --env-file=../../.env -r ts-node/register src/database/seed-cadastro.ts",
-    "test": "jest --passWithNoTests"
+    "telemetry:ingest": "node --env-file=../../.env -r ts-node/register src/telemetry/ingest-cli.ts",
+    "test": "node --test -r ts-node/register src/telemetry/packet.test.ts",
+    "test:integration": "node --env-file=../../.env --test -r ts-node/register src/telemetry/ingest.integration.test.ts"
   },
   "dependencies": {
     "@nestjs/common": "^11.0.1",
     "@nestjs/core": "^11.0.1",
     "pg": "^8.13.1",
+    "redis": "^4.7.0",
     "reflect-metadata": "^0.2.2",
     "rxjs": "^7.8.1"
   },
@@ -29,4 +32,3 @@
     "typescript": "^5.7.2"
   }
 }
-

@@ -4,13 +4,14 @@ Implementação incremental de uma plataforma de monitoramento de climatização
 
 ## Status
 
-O primeiro marco inicializa o monorepo com:
+O projeto conta atualmente com:
 
 - `apps/frontend`: React + Vite + TypeScript;
 - `apps/backend`: NestJS + TypeScript;
 - workspace npm para executar os dois projetos;
 - endpoint inicial `GET /health`;
 - interface visual inicial preparada para receber o dashboard.
+- modelagem do cadastro e ingestão de telemetria a partir do arquivo JSONL.
 
 ## Como executar
 
@@ -22,6 +23,7 @@ docker compose up -d
 npm install
 npm run db:migrate
 npm run db:seed
+npm run telemetry:ingest
 npm run dev
 ```
 
@@ -35,17 +37,36 @@ npm run dev:backend
 
 O frontend fica em `http://localhost:5173` e o health check em `http://localhost:3000/health`.
 
+## Ingestão de telemetria
+
+Coloque os arquivos de apoio na pasta ignorada `Desafio-Tecnico-Dev-Fullstack-Senior-Diel/dados/` ou ajuste `CADASTRO_PATH` e `TELEMETRIA_PATH` no `.env`. Os caminhos relativos são resolvidos a partir de `apps/backend`. Após subir os serviços, instalar dependências e executar as migrations, `npm run telemetry:ingest` lê o JSONL linha a linha, em ordem, e grava pacotes em lotes. `INGEST_BATCH_SIZE` controla o tamanho do lote (padrão 500) e `INGEST_DELAY_MS` a pausa entre lotes (padrão 0, sem pausa); altere-os no `.env` para observar a reprodução gradualmente. O comando encerra após processar o arquivo.
+
+O timestamp local do pacote corresponde à última amostra e é convertido para UTC com o deslocamento `GMT`. O pacote original é guardado como texto e identificado pelo SHA-256 dos seus bytes UTF-8 (sem a quebra de linha), além de dispositivo e instante. Pacotes idênticos não são inseridos novamente, mas pacotes de conteúdo diferente no mesmo instante são preservados. Falhas de leitura ou validação interrompem o processamento com o número da linha; lotes anteriores permanecem persistidos e o comando pode ser repetido. Um bloqueio no PostgreSQL impede duas ingestões simultâneas.
+
+Após cada lote persistido, o Redis recebe a última amostra de cada dispositivo na chave `celsius:telemetry:device:<dev_id>`; timestamps mais antigos não substituem o estado mais recente. Em caso de empate, prevalece a última ocorrência no arquivo. `celsius:telemetry:clock` guarda o timestamp do último pacote processado, inclusive se estiver atrasado. Caso o Redis falhe após a gravação no PostgreSQL, o comando falha: execute-o novamente com o mesmo arquivo para reconstruir o cache sem duplicar os dados. Ao repetir o arquivo, o relógio avança novamente desde o início enquanto os estados dos dispositivos não retrocedem. O cache ainda não calcula status ou descarta leituras espúrias.
+
+Esta etapa reproduz o arquivo diretamente; MQTT, série tratada, regras de conforto/status e transmissão em tempo real ainda não foram implementados.
+
+Para validar a ingestão:
+
+```bash
+npm run test --workspace=@celsius/backend
+npm run test:integration
+```
+
+O teste de integração precisa de PostgreSQL e Redis ativos e cria um schema e chaves Redis isolados e temporários.
+
 ## Modelagem de dados
 
 Migrations SQL versionadas em [`apps/backend/src/database/migrations`](./apps/backend/src/database/migrations), aplicadas por um runner simples que registra o histórico em `schema_migrations`.
 
 - **Cadastro** (`clientes`, `lojas`, `ambientes`, `dispositivos`, `usuarios`, `usuario_lojas`): tabelas relacionais com chaves estrangeiras e `CHECK`s (faixa de conforto válida, `admin_diel` sem cliente). O dispositivo é uma tabela própria ligada 1:1 ao ambiente, o que permite trocar o hardware sem alterar o ambiente. Horários de funcionamento ficam em `JSONB`, pois variam por dia da semana.
-- **Telemetria bruta** (`telemetria_bruta`): hypertable do TimescaleDB, particionada por dia, com compressão após 7 dias. Guarda o pacote como chegou. Dimensiona bem para ~20 GB/dia: escrita em lote, chunks pequenos, compressão colunar e retenção/descarte por chunk.
+- **Telemetria bruta** (`telemetria_bruta`): hypertable do TimescaleDB, particionada por dia, com compressão após 7 dias. A coluna `payload_original` preserva o texto recebido; registros anteriores à migration podem ter esse campo nulo. Escrita em lote e compressão são escolhas voltadas à escala, mas a capacidade de 20 GB/dia ainda precisa de testes de carga e planejamento de retenção.
   - Sem chave estrangeira para `dispositivos`: os dados trazem pacotes de um dispositivo não cadastrado (`IOT099`, 481 pacotes) que não podem ser perdidos nem bloquear a ingestão.
   - Chave primária `(dev_id, packet_ts, payload_hash)`: a reingestão é idempotente. Os dados trazem 1.099 pares `(dev_id, timestamp)` repetidos; pacotes idênticos são descartados, e pacotes com mesmo timestamp e conteúdo diferente são preservados para análise.
-- **Série tratada** (`leituras_tratadas`): uma amostra por dispositivo e instante, já sem duplicatas e valores espúrios (há leituras de `-127` e `85`, códigos de erro típicos de sensor).
+- **Série tratada** (`leituras_tratadas`): tabela preparada para uma amostra por dispositivo e instante. O tratamento de duplicatas e valores espúrios (há leituras de `-127` e `85`) ainda será implementado.
 - **Temperatura externa** (`temperatura_externa`): histórico horário por cidade (Open-Meteo).
-- **Redis**: estado atual de cada dispositivo (última leitura e status), usado na visão da rede.
+- **Redis**: cache da última leitura bruta de cada dispositivo; o cálculo de status e sua utilização pela visão da rede ainda serão implementados.
 
 ## Arquitetura planejada
 
@@ -72,4 +93,3 @@ flowchart LR
 7. Adicionar testes, E2E, logs estruturados e observabilidade.
 
 Cada marco será entregue em um commit separado, com validação executável.
-
