@@ -2,6 +2,7 @@ import { BadRequestException, Inject, Injectable, NotFoundException, ServiceUnav
 import { Pool } from 'pg';
 import { aggregateSeries, DeviceStatus, environmentMetrics, storeMetrics } from '../metrics/metrics';
 import { DATABASE, REDIS, RedisClient } from './tokens';
+import { AuthUser } from '../auth/auth.service';
 
 type Period = 'dia' | 'semana' | '30dias';
 export type PeriodRequest = Period | { start: Date; end: Date };
@@ -56,7 +57,7 @@ export class ApiService {
     return { start: new Date(end.getTime() - days * 86400000), end, now: end };
   }
 
-  async listStores(options: StoreOptions) {
+  async listStores(options: StoreOptions, user: AuthUser) {
     const { start, end, now } = await this.period(options.periodo);
     const rows = await this.pool.query<StoreRow>(`
       SELECT l.id, l.nome, l.cidade, l.uf, l.cliente_id, c.nome AS cliente_nome,
@@ -65,8 +66,12 @@ export class ApiService {
       WHERE ($1::text IS NULL OR l.cliente_id = $1)
         AND ($2::text IS NULL OR strpos(lower(l.nome), lower($2)) > 0
           OR strpos(lower(l.cidade), lower($2)) > 0 OR strpos(lower(c.nome), lower($2)) > 0)
+        AND ($3 = 'admin_diel' OR
+          ($3 = 'gestor_cliente' AND l.cliente_id = $4) OR
+          ($3 = 'gerente_loja' AND l.cliente_id = $4 AND EXISTS
+            (SELECT 1 FROM usuario_lojas ul WHERE ul.usuario_id = $5 AND ul.loja_id = l.id)))
       ORDER BY l.id
-    `, [options.cliente ?? null, options.busca ?? null]);
+    `, [options.cliente ?? null, options.busca ?? null, user.perfil, user.cliente_id, user.id]);
 
     const stores = [];
 
@@ -102,29 +107,33 @@ export class ApiService {
     };
   }
 
-  private async findEnvironment(id: string) {
+  private async findEnvironment(id: string, user: AuthUser) {
     const result = await this.pool.query(`
       SELECT a.id, a.nome, a.loja_id, a.conforto_min_c::float8 AS conforto_min_c,
         a.conforto_max_c::float8 AS conforto_max_c, a.horario_funcionamento,
         l.nome AS loja_nome, l.fuso_horario, d.dev_id
       FROM ambientes a JOIN lojas l ON l.id = a.loja_id
       LEFT JOIN dispositivos d ON d.ambiente_id = a.id WHERE a.id = $1
-    `, [id]);
+        AND ($2 = 'admin_diel' OR
+          ($2 = 'gestor_cliente' AND l.cliente_id = $3) OR
+          ($2 = 'gerente_loja' AND l.cliente_id = $3 AND EXISTS
+            (SELECT 1 FROM usuario_lojas ul WHERE ul.usuario_id = $4 AND ul.loja_id = l.id)))
+    `, [id, user.perfil, user.cliente_id, user.id]);
 
     const row = result.rows[0];
     if (!row) throw new NotFoundException('Ambiente não encontrado.');
     return row;
   }
 
-  async environment(id: string, periodo: PeriodRequest) {
-    const ambiente = await this.findEnvironment(id);
+  async environment(id: string, periodo: PeriodRequest, user: AuthUser) {
+    const ambiente = await this.findEnvironment(id, user);
     const { start, end, now } = await this.period(periodo);
     const metrics = await environmentMetrics(this.pool, id, start, end, now);
     return { ambiente, indicadores: metrics, periodo: { inicio: start.toISOString(), fim: end.toISOString(), referencia: now.toISOString() } };
   }
 
-  async series(id: string, periodo: PeriodRequest) {
-    await this.findEnvironment(id);
+  async series(id: string, periodo: PeriodRequest, user: AuthUser) {
+    await this.findEnvironment(id, user);
     const { start, end, now } = await this.period(periodo);
     const dados = await aggregateSeries(this.pool, id, start, end, now);
     const duration = end.getTime() - start.getTime();

@@ -1,5 +1,6 @@
-import { BadRequestException, Controller, Get, Param, Query } from '@nestjs/common';
+import { BadRequestException, Controller, Get, Param, Query, Req, UseGuards } from '@nestjs/common';
 import { ApiService, PeriodRequest } from './api.service';
+import { AuthGuard, AuthRequest } from '../auth/auth.guard';
 
 type QueryValues = Record<string, unknown>;
 
@@ -63,11 +64,12 @@ function period(query: QueryValues): PeriodRequest {
 }
 
 @Controller()
+@UseGuards(AuthGuard)
 export class ApiController {
   constructor(private readonly service: ApiService) {}
 
   @Get('lojas')
-  list(@Query() query: QueryValues) {
+  list(@Query() query: QueryValues, @Req() req: AuthRequest) {
     params(query, ['cliente', 'busca', 'status', 'ordenar', 'ordem', 'pagina', 'limite', 'periodo', 'inicio', 'fim']);
     return this.service.listStores({
       cliente: text(query.cliente, 'cliente'),
@@ -78,20 +80,20 @@ export class ApiController {
       pagina: integer(query.pagina, 'pagina', 1, 100000),
       limite: integer(query.limite, 'limite', 20, 100),
       periodo: period(query),
-    });
+    }, req.user);
   }
 
   @Get('ambientes/:id')
-  detail(@Param('id') id: string, @Query() query: QueryValues) {
+  detail(@Param('id') id: string, @Query() query: QueryValues, @Req() req: AuthRequest) {
     params(query, ['periodo', 'inicio', 'fim']);
     const periodo = period(query);
-    return this.service.environment(id, periodo);
+    return this.service.environment(id, periodo, req.user);
   }
 
   @Get('ambientes/:id/serie')
-  series(@Param('id') id: string, @Query() query: QueryValues) {
+  series(@Param('id') id: string, @Query() query: QueryValues, @Req() req: AuthRequest) {
     params(query, ['periodo', 'inicio', 'fim']);
     const periodo = period(query);
-    return this.service.series(id, periodo);
+    return this.service.series(id, periodo, req.user);
   }
 }

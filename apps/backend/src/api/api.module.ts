@@ -5,9 +5,12 @@ import { createPool } from '../database/db';
 import { ApiController } from './api.controller';
 import { ApiService } from './api.service';
 import { DATABASE, REDIS, RedisClient } from './tokens';
+import { AuthController } from '../auth/auth.controller';
+import { AuthGuard } from '../auth/auth.guard';
+import { AuthService } from '../auth/auth.service';
 
 @Module({
-  controllers: [ApiController],
+  controllers: [ApiController, AuthController],
   providers: [
     { provide: DATABASE, useFactory: createPool },
     {
@@ -23,6 +26,8 @@ import { DATABASE, REDIS, RedisClient } from './tokens';
       },
     },
     ApiService,
+    AuthService,
+    AuthGuard,
     {
       provide: 'API_CLEANUP',
       inject: [DATABASE, REDIS],
