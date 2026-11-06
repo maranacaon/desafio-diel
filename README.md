@@ -20,6 +20,11 @@ Requisitos: Node.js 22+, npm 10+ e Docker.
 
 ```bash
 cp .env.example .env
+```
+
+Edite o `.env` antes de continuar: defina `POSTGRES_PASSWORD` com uma senha local única e use a mesma senha em `DATABASE_URL`. Uma senha hexadecimal aleatória evita caracteres que precisariam ser codificados na URL; por exemplo, gere uma com `node -e "console.log(require('crypto').randomBytes(24).toString('hex'))"`. Não compartilhe nem versione o `.env`.
+
+```bash
 docker compose up -d
 npm install
 npm run db:migrate
@@ -28,7 +33,9 @@ npm run telemetry:ingest
 npm run dev
 ```
 
-O PostgreSQL do container é publicado em `localhost:5433` (e não 5432) para não conflitar com instalações locais do Postgres. Ajuste `POSTGRES_PORT` e `DATABASE_URL` no `.env` se necessário. `db:migrate` e `db:seed` são idempotentes.
+O PostgreSQL do container é publicado em `127.0.0.1:5433` (e não 5432) para não conflitar com instalações locais do Postgres. Ajuste `POSTGRES_PORT` e `DATABASE_URL` no `.env` se necessário. Use `127.0.0.1` em vez de `localhost` nas URLs de PostgreSQL e Redis, pois `localhost` pode resolver para IPv6. `db:migrate` e `db:seed` são idempotentes.
+
+PostgreSQL e Redis são publicados apenas em `127.0.0.1`, para acesso pelo próprio computador. O Redis não tem autenticação configurada: não exponha sua porta para a rede. O Compose exige `POSTGRES_PASSWORD`, mas alterar essa variável não troca a senha de um banco já inicializado em volume persistente. Nesse caso, mantenha a senha existente em `POSTGRES_PASSWORD` e `DATABASE_URL`, ou altere a senha do usuário no PostgreSQL antes de atualizar ambos os valores; não apague o volume para trocar a senha.
 
 Em outro terminal:
 
