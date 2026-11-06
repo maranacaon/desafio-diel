@@ -42,6 +42,7 @@ async function seed(): Promise<void> {
 
   const pool = createPool();
   const client = await pool.connect();
+
   try {
     await client.query('BEGIN');
 
@@ -74,6 +75,7 @@ async function seed(): Promise<void> {
            horario_funcionamento = EXCLUDED.horario_funcionamento`,
         [a.id, a.loja_id, a.nome, a.faixa_conforto_c.min, a.faixa_conforto_c.max, a.horario_funcionamento],
       );
+
       await client.query(
         `INSERT INTO dispositivos (dev_id, ambiente_id) VALUES ($1, $2)
          ON CONFLICT (dev_id) DO UPDATE SET ambiente_id = EXCLUDED.ambiente_id`,
@@ -88,13 +90,16 @@ async function seed(): Promise<void> {
            perfil = EXCLUDED.perfil, cliente_id = EXCLUDED.cliente_id`,
         [u.id, u.nome, u.email, u.perfil, u.cliente_id],
       );
+
       await client.query('DELETE FROM usuario_lojas WHERE usuario_id = $1', [u.id]);
+
       for (const lojaId of u.lojas ?? []) {
         await client.query('INSERT INTO usuario_lojas (usuario_id, loja_id) VALUES ($1, $2)', [u.id, lojaId]);
       }
     }
 
     await client.query('COMMIT');
+
     console.log(
       `cadastro carregado: ${cadastro.clientes.length} clientes, ${cadastro.lojas.length} lojas, ` +
         `${cadastro.ambientes.length} ambientes, ${cadastro.usuarios.length} usuários`,

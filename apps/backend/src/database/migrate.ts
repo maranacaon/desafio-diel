@@ -7,6 +7,7 @@ const MIGRATIONS_DIR = join(__dirname, '..', '..', 'src', 'database', 'migration
 async function migrate(): Promise<void> {
   const pool = createPool();
   const client = await pool.connect();
+
   try {
     await client.query(
       `CREATE TABLE IF NOT EXISTS schema_migrations (
@@ -14,6 +15,7 @@ async function migrate(): Promise<void> {
          applied_at TIMESTAMPTZ NOT NULL DEFAULT now()
        )`,
     );
+
     const { rows } = await client.query<{ name: string }>('SELECT name FROM schema_migrations');
     const applied = new Set(rows.map((row) => row.name));
 
@@ -23,10 +25,12 @@ async function migrate(): Promise<void> {
 
     for (const file of files) {
       if (applied.has(file)) continue;
+
       await client.query(readFileSync(join(MIGRATIONS_DIR, file), 'utf-8'));
       await client.query('INSERT INTO schema_migrations (name) VALUES ($1)', [file]);
       console.log(`migration aplicada: ${file}`);
     }
+
     console.log('banco atualizado');
   } finally {
     client.release();
