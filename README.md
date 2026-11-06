@@ -29,6 +29,7 @@ docker compose up -d
 npm install
 npm run db:migrate
 npm run db:seed
+npm run auth:senha -- USR-001
 npm run telemetry:ingest
 npm run dev
 ```
@@ -53,7 +54,19 @@ Execute os testes unitários do frontend com `npm run test --workspace=@celsius/
 
 ## API REST
 
-Execute o backend com `npm run dev:backend` depois de iniciar PostgreSQL e Redis, aplicar as migrations, carregar o cadastro e executar a ingestão. A API ainda **não possui autenticação ou isolamento entre clientes**: destina-se exclusivamente ao ambiente local e não deve ser exposta publicamente.
+Execute o backend com `npm run dev:backend` depois de iniciar PostgreSQL e Redis, aplicar as migrations, carregar o cadastro, definir senhas e executar a ingestão. As rotas de dados exigem sessão autenticada e respeitam o perfil do usuário.
+
+### Acesso local
+
+Após `npm run db:seed`, defina uma senha individual para cada usuário de demonstração usando `npm run auth:senha -- <ID>`, por exemplo `USR-001`. O comando exige terminal interativo, pede a senha duas vezes sem exibi-la e não a recebe como argumento. O limite é de 12 a 256 unidades UTF-16 (alguns emojis e caracteres compostos ocupam mais de uma). O banco guarda somente o hash com salt (scrypt); a troca encerra sessões anteriores. O seed não redefine senhas. Os e-mails e IDs dos usuários estão no arquivo de cadastro fornecido; não inclua senhas nele.
+
+`POST /auth/login` recebe JSON com `email` e `senha`, valida a origem configurada em `FRONTEND_ORIGIN` e retorna os dados básicos do usuário com um cookie `HttpOnly`, `SameSite=Strict`, válido por 8 horas. O identificador da sessão é aleatório; o banco guarda apenas seu hash. `GET /auth/sessao` devolve o usuário autenticado. `POST /auth/logout` encerra a sessão e remove o cookie; também exige a origem configurada. O frontend deverá enviar requisições com `credentials: 'include'` e usar o mesmo hostname (`localhost`) para frontend e backend para que o cookie funcione.
+
+E-mails são comparados sem diferenciar maiúsculas de minúsculas e devem ser únicos dessa forma. Se uma base existente tiver e-mails duplicados que diferem apenas por capitalização, corrija os cadastros antes de aplicar a migration `006_email_unico.sql`.
+
+`GET /lojas`, `GET /ambientes/:id` e `GET /ambientes/:id/serie` exigem sessão; sem ela retornam 401. Administrador acessa todas as lojas, gestor somente as do seu cliente e gerente somente lojas atribuídas ao seu cliente. Um ambiente fora do escopo retorna 404. `/health` continua público.
+
+Esta configuração é **somente para desenvolvimento local**: ainda não há limitação de tentativas de login, recuperação de senha, limpeza automática de sessões expiradas ou configuração de HTTPS. O cookie usa `Secure` quando `NODE_ENV=production`, mas isso sozinho não torna a aplicação pronta para produção. Não exponha a API na rede.
 
 | Método e rota | Descrição |
 | --- | --- |

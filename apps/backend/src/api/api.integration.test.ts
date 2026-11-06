@@ -1,12 +1,16 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { AddressInfo } from 'node:net';
+import { join } from 'node:path';
 import { test } from 'node:test';
 import { Test } from '@nestjs/testing';
 import { Pool } from 'pg';
 import { createClient } from 'redis';
 import { AppModule } from '../app.module';
 import { DATABASE, REDIS } from './tokens';
+import { hashPassword } from '../auth/password';
+import { changePassword } from '../auth/change-password';
 
 test('API filtra e pagina lojas, serve ambientes e valida solicitações', async () => {
   const connectionString = process.env.DATABASE_URL;
@@ -34,6 +38,10 @@ test('API filtra e pagina lojas, serve ambientes e valida solicitações', async
       CREATE TABLE ambientes (id text PRIMARY KEY, nome text NOT NULL, loja_id text NOT NULL,
         conforto_min_c numeric NOT NULL, conforto_max_c numeric NOT NULL, horario_funcionamento jsonb NOT NULL);
       CREATE TABLE dispositivos (dev_id text PRIMARY KEY, ambiente_id text NOT NULL);
+      CREATE TABLE usuarios (id text PRIMARY KEY, nome text NOT NULL, email text NOT NULL,
+        perfil text NOT NULL, cliente_id text, senha_hash text);
+      CREATE TABLE usuario_lojas (usuario_id text NOT NULL, loja_id text NOT NULL);
+      CREATE TABLE sessoes (token_hash text PRIMARY KEY, usuario_id text NOT NULL, expira_em timestamptz NOT NULL);
       CREATE TABLE telemetria_bruta (dev_id text NOT NULL, packet_ts timestamptz NOT NULL);
       CREATE TABLE leituras_tratadas (dev_id text NOT NULL, ts timestamptz NOT NULL, temperatura real NOT NULL);
       INSERT INTO clientes VALUES ('C1','Cliente Um'), ('C2','Cliente Dois');
@@ -48,7 +56,19 @@ test('API filtra e pagina lojas, serve ambientes e valida solicitações', async
       INSERT INTO dispositivos VALUES ('D1','A1'), ('D2','A2');
       INSERT INTO telemetria_bruta VALUES ('D1','2026-01-12T12:59:00Z'), ('D2','2026-01-12T12:30:00Z');
       INSERT INTO leituras_tratadas VALUES ('D1','2026-01-12T12:00:00Z',23), ('D2','2026-01-12T12:00:00Z',28);
+      INSERT INTO usuario_lojas VALUES ('U3','L1');
     `);
+    const password = 'senha-de-teste-unica';
+    const hash = await hashPassword(password);
+    await pool.query(`INSERT INTO usuarios VALUES
+      ('U1','Admin','admin@example.test','admin_diel',NULL,$1),
+      ('U2','Gestor','gestor@example.test','gestor_cliente','C1',$1),
+      ('U3','Gerente','gerente@example.test','gerente_loja','C1',$1)`, [hash]);
+    await pool.query(readFileSync(join(__dirname, '../database/migrations/006_email_unico.sql'), 'utf8'));
+    await assert.rejects(pool.query(
+      `INSERT INTO usuarios VALUES ('U4','Duplicado','ADMIN@example.test','admin_diel',NULL,$1)`,
+      [hash],
+    ), { code: '23505' });
     await redis.connect();
     await redis.set(`${prefix}:clock`, '2026-01-12T13:00:00.000Z');
 
@@ -61,8 +81,34 @@ test('API filtra e pagina lojas, serve ambientes e valida solicitações', async
     try {
       await app.listen(0, '127.0.0.1');
       const port = (app.getHttpServer().address() as AddressInfo).port;
+      const base = `http://127.0.0.1:${port}`;
+      const login = async (email: string, senha: string, origin = 'http://localhost:5173') => fetch(`${base}/auth/login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Origin: origin },
+        body: JSON.stringify({ email, senha }),
+      });
+
+      assert.equal((await fetch(`${base}/lojas`)).status, 401);
+      assert.equal((await fetch(`${base}/ambientes/A1/serie`)).status, 401);
+      assert.equal((await fetch(`${base}/lojas`, { headers: { Cookie: 'celsius_session=invalid' } })).status, 401);
+      const invalidLogin = await login('admin@example.test', 'senha-errada');
+      assert.equal(invalidLogin.status, 401);
+      assert.equal(invalidLogin.headers.get('cache-control'), 'no-store');
+      assert.equal((await login('admin@example.test', password, 'http://invasor.example')).status, 403);
+      const signedIn = await login('ADMIN@example.test', password);
+      assert.equal(signedIn.status, 201);
+      const setCookie = signedIn.headers.get('set-cookie');
+      assert.ok(setCookie);
+      assert.ok(setCookie?.includes('HttpOnly'));
+      assert.ok(setCookie?.includes('SameSite=Strict'));
+      const sessionCookie = setCookie.split(';')[0];
+      const session = await fetch(`${base}/auth/sessao`, { headers: { Cookie: sessionCookie } });
+      assert.equal(session.status, 200);
+      assert.equal(session.headers.get('cache-control'), 'no-store');
+      assert.equal((await session.json()).usuario.id, 'U1');
+
       const get = async (path: string) => {
-        const response = await fetch(`http://127.0.0.1:${port}${path}`);
+        const response = await fetch(`${base}${path}`, { headers: { Cookie: sessionCookie } });
         return { status: response.status, body: await response.json() };
       };
 
@@ -106,8 +152,66 @@ test('API filtra e pagina lojas, serve ambientes e valida solicitações', async
       assert.equal((await get('/ambientes/A1?inicio=2026-02-30T12:00:00Z&fim=2026-03-01T12:00:00Z')).status, 400);
       assert.equal((await get('/ambientes/A1?inicio=2026-01-12T12:00:00Z&fim=2026-01-12T14:00:00Z')).status, 400);
 
+      const manager = await login('gestor@example.test', password);
+      const managerCookie = manager.headers.get('set-cookie')?.split(';')[0];
+      assert.ok(managerCookie);
+      const managerStores = await fetch(`${base}/lojas`, { headers: { Cookie: managerCookie } });
+      assert.deepEqual((await managerStores.json()).dados.map((item: { id: string }) => item.id), ['L1', 'L3']);
+      assert.equal((await fetch(`${base}/ambientes/A2`, { headers: { Cookie: managerCookie } })).status, 404);
+      assert.equal((await fetch(`${base}/ambientes/A2/serie`, { headers: { Cookie: managerCookie } })).status, 404);
+
+      const supervisor = await login('gerente@example.test', password);
+      const supervisorCookie = supervisor.headers.get('set-cookie')?.split(';')[0];
+      assert.ok(supervisorCookie);
+      const supervisorStores = await fetch(`${base}/lojas`, { headers: { Cookie: supervisorCookie } });
+      assert.deepEqual((await supervisorStores.json()).dados.map((item: { id: string }) => item.id), ['L1']);
+      assert.equal((await fetch(`${base}/ambientes/A3`, { headers: { Cookie: supervisorCookie } })).status, 404);
+      assert.equal((await fetch(`${base}/ambientes/A3/serie`, { headers: { Cookie: supervisorCookie } })).status, 404);
+      const wrongClient = await fetch(`${base}/lojas?cliente=C2`, { headers: { Cookie: managerCookie } });
+      assert.equal((await wrongClient.json()).paginacao.total, 0);
+
+      await pool.query("UPDATE sessoes SET expira_em = now() - interval '1 second' WHERE usuario_id = 'U3'");
+      assert.equal((await fetch(`${base}/lojas`, { headers: { Cookie: supervisorCookie } })).status, 401);
+      const newSupervisorLogin = await login('gerente@example.test', password);
+      const previousCookie = newSupervisorLogin.headers.get('set-cookie')?.split(';')[0];
+      assert.ok(previousCookie);
+      const newPassword = 'outra-senha-de-teste';
+      await changePassword(pool, 'U3', newPassword);
+      assert.equal((await fetch(`${base}/auth/sessao`, { headers: { Cookie: previousCookie } })).status, 401);
+      assert.equal((await login('gerente@example.test', password)).status, 401);
+      assert.equal((await login('gerente@example.test', newPassword)).status, 201);
+      await assert.rejects(changePassword(pool, 'inexistente', newPassword), /Usuário não encontrado/);
+
+      const resetClient = await pool.connect();
+      try {
+        await resetClient.query('BEGIN');
+        const backend = await resetClient.query<{ pid: number }>('SELECT pg_backend_pid() AS pid');
+        await resetClient.query('UPDATE usuarios SET senha_hash = $1 WHERE id = $2', [await hashPassword(password), 'U3']);
+        await resetClient.query("DELETE FROM sessoes WHERE usuario_id = 'U3'");
+        const concurrentLogin = login('gerente@example.test', newPassword);
+        let blocked = false;
+        for (let attempt = 0; attempt < 50 && !blocked; attempt++) {
+          const waiting = await pool.query<{ waiting: boolean }>(
+            'SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid))) AS waiting',
+            [backend.rows[0].pid],
+          );
+          blocked = waiting.rows[0].waiting;
+          if (!blocked) await new Promise((resolve) => setTimeout(resolve, 20));
+        }
+        assert.ok(blocked, 'O login deve aguardar a troca de senha.');
+        await resetClient.query('COMMIT');
+        assert.equal((await concurrentLogin).status, 401);
+      } finally {
+        await resetClient.query('ROLLBACK');
+        resetClient.release();
+      }
+
+      assert.equal((await fetch(`${base}/auth/logout`, { method: 'POST', headers: { Cookie: sessionCookie, Origin: 'http://invasor.example' } })).status, 403);
+      assert.equal((await fetch(`${base}/auth/logout`, { method: 'POST', headers: { Cookie: sessionCookie, Origin: 'http://localhost:5173' } })).status, 201);
+      assert.equal((await fetch(`${base}/lojas`, { headers: { Cookie: sessionCookie } })).status, 401);
+
       await redis.del(`${prefix}:clock`);
-      assert.equal((await get('/lojas')).status, 503);
+      assert.equal((await fetch(`${base}/lojas`, { headers: { Cookie: managerCookie } })).status, 503);
     } finally {
       await redis.del(`${prefix}:clock`);
       await app.close();
