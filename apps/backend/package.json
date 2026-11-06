@@ -9,8 +9,9 @@
     "db:migrate": "node --env-file=../../.env -r ts-node/register src/database/migrate.ts",
     "db:seed": "node --env-file=../../.env -r ts-node/register src/database/seed-cadastro.ts",
     "telemetry:ingest": "node --env-file=../../.env -r ts-node/register src/telemetry/ingest-cli.ts",
-    "test": "node --test -r ts-node/register src/telemetry/packet.test.ts",
-    "test:integration": "node --env-file=../../.env --test -r ts-node/register src/telemetry/ingest.integration.test.ts"
+    "metrics": "node --env-file=../../.env -r ts-node/register src/metrics/metrics-cli.ts",
+    "test": "node --test -r ts-node/register src/telemetry/packet.test.ts src/metrics/metrics.test.ts",
+    "test:integration": "node --env-file=../../.env --test -r ts-node/register src/telemetry/ingest.integration.test.ts src/metrics/metrics.integration.test.ts"
   },
   "dependencies": {
     "@nestjs/common": "^11.0.1",
