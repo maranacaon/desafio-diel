@@ -84,17 +84,54 @@ async function persistBatch(client: import('pg').PoolClient, redis: RedisClient,
     gmt: packet.gmt, sampling_time: packet.samplingTime, temperaturas: packet.temperatures,
     saved_data: packet.savedData, seq: packet.sequence, payload_original: packet.payload,
   }));
-  
-  await client.query(`
-    INSERT INTO telemetria_bruta
-      (packet_ts, dev_id, payload_hash, gmt, sampling_time, temperaturas, saved_data, seq, payload_original)
-    SELECT packet_ts, dev_id, payload_hash, gmt, sampling_time, temperaturas, saved_data, seq, payload_original
-    FROM jsonb_to_recordset($1::jsonb) AS p(
-      packet_ts timestamptz, dev_id text, payload_hash text, gmt smallint, sampling_time smallint,
-      temperaturas real[], saved_data boolean, seq bigint, payload_original text
-    )
-    ON CONFLICT (dev_id, packet_ts, payload_hash) DO NOTHING
-  `, [JSON.stringify(records)]);
+
+  const payload = JSON.stringify(records);
+
+  await client.query('BEGIN');
+
+  try {
+    await client.query(`
+      INSERT INTO telemetria_bruta
+        (packet_ts, dev_id, payload_hash, gmt, sampling_time, temperaturas, saved_data, seq, payload_original)
+      SELECT packet_ts, dev_id, payload_hash, gmt, sampling_time, temperaturas, saved_data, seq, payload_original
+      FROM jsonb_to_recordset($1::jsonb) AS p(
+        packet_ts timestamptz, dev_id text, payload_hash text, gmt smallint, sampling_time smallint,
+        temperaturas real[], saved_data boolean, seq bigint, payload_original text
+      )
+      ON CONFLICT (dev_id, packet_ts, payload_hash) DO NOTHING
+    `, [payload]);
+
+    await client.query(`
+      WITH pacotes AS (
+        SELECT * FROM jsonb_to_recordset($1::jsonb) AS p(
+          packet_ts timestamptz, dev_id text, sampling_time smallint,
+          temperaturas real[], seq bigint
+        )
+      ), amostras AS (
+        SELECT p.dev_id,
+          p.packet_ts - (cardinality(p.temperaturas) - a.posicao) * p.sampling_time * INTERVAL '1 second' AS ts,
+          a.temperatura,
+          p.seq
+        FROM pacotes p
+        CROSS JOIN LATERAL unnest(p.temperaturas) WITH ORDINALITY AS a(temperatura, posicao)
+        WHERE a.temperatura NOT IN (-127, 85)
+      ), escolhidas AS (
+        SELECT DISTINCT ON (dev_id, ts) dev_id, ts, temperatura, seq
+        FROM amostras
+        ORDER BY dev_id, ts, seq DESC
+      )
+      INSERT INTO leituras_tratadas (dev_id, ts, temperatura, sequencia_origem)
+      SELECT dev_id, ts, temperatura, seq FROM escolhidas
+      ON CONFLICT (dev_id, ts) DO UPDATE
+        SET temperatura = EXCLUDED.temperatura, sequencia_origem = EXCLUDED.sequencia_origem
+        WHERE EXCLUDED.sequencia_origem > leituras_tratadas.sequencia_origem
+    `, [payload]);
+
+    await client.query('COMMIT');
+  } catch (error) {
+    await client.query('ROLLBACK');
+    throw error;
+  }
 
   const latest = new Map<string, Packet>();
 
