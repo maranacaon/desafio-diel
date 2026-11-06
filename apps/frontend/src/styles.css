@@ -12,6 +12,11 @@
   --font-sans: Inter, ui-sans-serif, system-ui, sans-serif;
 }
 
+.login-brand {
+  background: radial-gradient(ellipse at 100% 100%, #42b6cd 0%, transparent 42%),
+    linear-gradient(125deg, #302a88 0%, #17144a 72%);
+}
+
 @layer base {
   body {
     @apply m-0 min-w-80 bg-surface font-sans text-ink antialiased;
