@@ -11,7 +11,8 @@ O projeto conta atualmente com:
 - workspace npm para executar os dois projetos;
 - endpoint inicial `GET /health`;
 - interface visual inicial preparada para receber o dashboard.
-- modelagem do cadastro e ingestão de telemetria a partir do arquivo JSONL.
+- modelagem do cadastro e ingestão de telemetria a partir do arquivo JSONL;
+- cálculos de status, conforto e agregação disponíveis pelo terminal.
 
 ## Como executar
 
@@ -49,7 +50,7 @@ Para preencher a série após atualizar uma instalação existente, execute nova
 
 Após cada lote persistido, o Redis recebe a última amostra de cada dispositivo na chave `celsius:telemetry:device:<dev_id>`; timestamps mais antigos não substituem o estado mais recente. Em caso de empate, prevalece a última ocorrência no arquivo. `celsius:telemetry:clock` guarda o timestamp do último pacote processado, inclusive se estiver atrasado. Caso o Redis falhe após a gravação no PostgreSQL, o comando falha: execute-o novamente com o mesmo arquivo para reconstruir o cache sem duplicar os dados. Ao repetir o arquivo, o relógio avança novamente desde o início enquanto os estados dos dispositivos não retrocedem. O cache ainda não calcula status ou descarta leituras espúrias.
 
-Esta etapa reproduz o arquivo diretamente; MQTT, agregações, regras de conforto/status e transmissão em tempo real ainda não foram implementados.
+Esta etapa reproduz o arquivo diretamente; MQTT e transmissão em tempo real ainda não foram implementados.
 
 Para validar a ingestão:
 
@@ -59,6 +60,24 @@ npm run test:integration
 ```
 
 O teste de integração precisa de PostgreSQL e Redis ativos e cria um schema e chaves Redis isolados e temporários.
+
+## Indicadores e agregações
+
+Os cálculos em [`metrics.ts`](./apps/backend/src/metrics/metrics.ts) usam o horário de referência informado pelo chamador. Para uma ingestão já concluída, use como referência o horário do último pacote processado, conforme o desafio. Para experimentar com os dados fornecidos:
+
+```bash
+npm run metrics -- ambiente AMB-001 2026-02-10T02:59:56Z 2026-02-11T02:59:56Z 2026-02-11T02:59:56Z
+npm run metrics -- loja LOJA-RJ-001 2026-02-10T02:59:56Z 2026-02-11T02:59:56Z 2026-02-11T02:59:56Z
+```
+
+Os argumentos são tipo, identificador, início, fim e referência, todos os horários em ISO 8601 com fuso explícito. O período é `[início, fim)` e o fim não pode superar a referência. A consulta de ambiente retorna também uma série agregada em JSON; a de loja consolida os ambientes cadastrados.
+
+- **Status:** `sem_dados` se não há pacote até a referência; `online` se o último pacote tem até 15 minutos de idade, inclusive; caso contrário, `offline`. O status do ambiente é o do seu dispositivo. A regra usa o horário de envio do pacote bruto, não se a última temperatura é válida.
+- **Conforto:** a faixa mínima e máxima é inclusiva. Cada leitura tratada representa até 60 segundos, ou até a próxima leitura, o que vier primeiro. Apenas as interseções com o horário de funcionamento do ambiente, no fuso da loja, contam. Tempos sem leitura são lacunas: conforto é tempo na faixa dividido pelo tempo coberto, e cobertura é tempo coberto dividido pelo tempo de funcionamento. Sem denominador, o percentual é `null`.
+- **Loja:** somamos tempos confortáveis e cobertos de todos os ambientes antes de dividir. A cobertura considera a soma do tempo de funcionamento dos ambientes.
+- **Série:** médias, mínimos, máximos e contagem em intervalos UTC de 5 minutos para até um dia, 30 minutos para até uma semana e 2 horas para períodos maiores. Não são criados pontos vazios: consumidores devem identificar intervalos ausentes para exibir lacunas.
+
+**Limitação:** a consulta usa o estado atual do PostgreSQL, não uma fotografia do que já havia chegado em uma reprodução histórica. Durante reingestão, ou ao consultar uma referência anterior à ingestão completa, pacotes recebidos depois da referência e correções de amostras podem influenciar os resultados. Não use esses indicadores como tempo real até implementar controle de progresso e estado histórico por reprodução. A consolidação por loja consulta os ambientes individualmente e ainda não foi testada para centenas de lojas.
 
 ## Modelagem de dados
 

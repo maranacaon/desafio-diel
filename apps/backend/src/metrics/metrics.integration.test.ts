@@ -1,0 +1,103 @@
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { test } from 'node:test';
+import { Pool } from 'pg';
+import { aggregateSeries, environmentMetrics, storeMetrics } from './metrics';
+
+test('calcula conforto em horário local, lacunas, status e agregações no banco', async () => {
+  const connectionString = process.env.DATABASE_URL;
+  if (!connectionString) throw new Error('DATABASE_URL é obrigatória.');
+
+  const schema = `test_metrics_${randomUUID().replace(/-/g, '')}`;
+  const admin = new Pool({ connectionString });
+  const pool = new Pool({ connectionString, options: `-c search_path=${schema},public` });
+
+  try {
+    await admin.query(`CREATE SCHEMA ${schema}`);
+    await pool.query(`
+      CREATE TABLE lojas (id text PRIMARY KEY, fuso_horario text NOT NULL);
+      CREATE TABLE ambientes (id text PRIMARY KEY, loja_id text NOT NULL, conforto_min_c numeric NOT NULL,
+        conforto_max_c numeric NOT NULL, horario_funcionamento jsonb NOT NULL);
+      CREATE TABLE dispositivos (dev_id text PRIMARY KEY, ambiente_id text NOT NULL);
+      CREATE TABLE telemetria_bruta (dev_id text NOT NULL, packet_ts timestamptz NOT NULL);
+      CREATE TABLE leituras_tratadas (dev_id text NOT NULL, ts timestamptz NOT NULL, temperatura real NOT NULL);
+    `);
+    await pool.query(`
+      INSERT INTO lojas VALUES ('L1', 'America/Sao_Paulo');
+      INSERT INTO ambientes VALUES
+        ('A1', 'L1', 21, 25, '{"seg":["09:00","10:00"]}'),
+        ('A2', 'L1', 21, 25, '{"seg":["09:00","10:00"]}'),
+        ('A3', 'L1', 21, 25, '{"seg":["09:00","10:00"]}');
+      INSERT INTO dispositivos VALUES ('D1','A1'), ('D2','A2'), ('D3','A3');
+      INSERT INTO telemetria_bruta VALUES
+        ('D1','2026-01-12T12:59:00Z'), ('D2','2026-01-12T12:30:00Z'),
+        ('D3','2026-01-12T13:05:00Z');
+      INSERT INTO leituras_tratadas VALUES
+        ('D1','2026-01-12T11:59:30Z',21),
+        ('D1','2026-01-12T12:00:30Z',26),
+        ('D1','2026-01-12T12:02:00Z',25),
+        ('D1','2026-01-12T12:59:30Z',20),
+        ('D1','2026-01-12T13:00:00Z',22),
+        ('D2','2026-01-12T12:10:00Z',20);
+    `);
+
+    const start = new Date('2026-01-12T12:00:00Z');
+    const end = new Date('2026-01-12T13:00:00Z');
+    const environment = await environmentMetrics(pool, 'A1', start, end, end);
+
+    assert.equal(environment.status, 'online');
+    assert.equal(environment.comfort.operatingSeconds, 3600);
+    assert.equal(environment.comfort.coveredSeconds, 180);
+    assert.equal(environment.comfort.comfortableSeconds, 90);
+    assert.equal(environment.comfort.percentage, 50);
+    assert.equal(environment.comfort.coveragePercentage, 5);
+
+    const store = await storeMetrics(pool, 'L1', start, end, end);
+    assert.deepEqual(store.environments.map((item) => item.status), ['online', 'offline', 'sem_dados']);
+    assert.equal(store.comfort.operatingSeconds, 10800);
+    assert.equal(store.comfort.coveredSeconds, 240);
+    assert.equal(store.comfort.percentage, 37.5);
+
+    const series = await aggregateSeries(pool, 'A1', start, end, end);
+    assert.equal(series.length, 2);
+    assert.equal(series[0].timestamp, '2026-01-12T12:00:00.000Z');
+    assert.equal(series[0].samples, 2);
+    assert.equal(series[0].average, 25.5);
+    assert.equal(series[0].minimum, 25);
+    assert.equal(series[0].maximum, 26);
+    assert.equal(series[1].timestamp, '2026-01-12T12:55:00.000Z');
+
+    const weekStart = new Date('2026-01-05T13:00:00Z');
+    const week = await aggregateSeries(pool, 'A1', weekStart, end, end);
+    assert.equal(week[0].timestamp, '2026-01-12T11:30:00.000Z');
+    assert.equal(week[1].timestamp, '2026-01-12T12:00:00.000Z');
+    assert.equal(week[2].timestamp, '2026-01-12T12:30:00.000Z');
+
+    const monthStart = new Date('2025-12-13T13:00:00Z');
+    const month = await aggregateSeries(pool, 'A1', monthStart, end, end);
+    assert.equal(month[0].timestamp, '2026-01-12T10:00:00.000Z');
+    assert.equal(month[1].timestamp, '2026-01-12T12:00:00.000Z');
+
+    await pool.query(`
+      UPDATE lojas SET fuso_horario = 'America/Recife' WHERE id = 'L1';
+      UPDATE ambientes SET horario_funcionamento = '{"seg":["23:59","00:01"]}' WHERE id = 'A3';
+      INSERT INTO telemetria_bruta VALUES ('D3', '2026-01-13T03:01:00Z');
+      INSERT INTO leituras_tratadas VALUES
+        ('D3', '2026-01-13T02:59:00Z', 21),
+        ('D3', '2026-01-13T03:00:00Z', 25);
+    `);
+    const overnightStart = new Date('2026-01-13T02:59:00Z');
+    const overnightEnd = new Date('2026-01-13T03:01:00Z');
+    const overnight = await environmentMetrics(pool, 'A3', overnightStart, overnightEnd, overnightEnd);
+    assert.equal(overnight.comfort.operatingSeconds, 120);
+    assert.equal(overnight.comfort.coveredSeconds, 120);
+    assert.equal(overnight.comfort.percentage, 100);
+
+    await assert.rejects(environmentMetrics(pool, 'inexistente', start, end, end), /não encontrado/);
+    await assert.rejects(aggregateSeries(pool, 'A1', end, start, end), /Período inválido/);
+  } finally {
+    await pool.end();
+    await admin.query(`DROP SCHEMA IF EXISTS ${schema} CASCADE`);
+    await admin.end();
+  }
+});

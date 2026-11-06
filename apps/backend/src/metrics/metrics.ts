@@ -1,0 +1,195 @@
+import { Pool } from 'pg';
+
+export type DeviceStatus = 'online' | 'offline' | 'sem_dados';
+
+export interface ComfortSummary {
+  coveredSeconds: number;
+  comfortableSeconds: number;
+  operatingSeconds: number;
+  percentage: number | null;
+  coveragePercentage: number | null;
+}
+
+export interface EnvironmentMetrics {
+  environmentId: string;
+  deviceId: string;
+  status: DeviceStatus;
+  lastPacketAt: string | null;
+  comfort: ComfortSummary;
+}
+
+export interface SeriesBucket {
+  timestamp: string;
+  average: number;
+  minimum: number;
+  maximum: number;
+  samples: number;
+}
+
+export function deviceStatus(lastPacket: Date | null, now: Date): DeviceStatus {
+  if (!Number.isFinite(now.getTime()) || (lastPacket && !Number.isFinite(lastPacket.getTime()))) {
+    throw new Error('Horário de referência ou do pacote inválido.');
+  }
+
+  if (!lastPacket) return 'sem_dados';
+  if (lastPacket.getTime() > now.getTime()) throw new Error('Pacote posterior ao horário de referência.');
+
+  return now.getTime() - lastPacket.getTime() <= 15 * 60 * 1000 ? 'online' : 'offline';
+}
+
+export function summarizeComfort(coveredSeconds: number, comfortableSeconds: number, operatingSeconds: number): ComfortSummary {
+  if (![coveredSeconds, comfortableSeconds, operatingSeconds].every(Number.isFinite) ||
+      comfortableSeconds < 0 || comfortableSeconds > coveredSeconds ||
+      coveredSeconds > operatingSeconds || operatingSeconds < 0) {
+    throw new Error('Durações de conforto inválidas.');
+  }
+
+  return {
+    coveredSeconds,
+    comfortableSeconds,
+    operatingSeconds,
+    percentage: coveredSeconds > 0 ? comfortableSeconds / coveredSeconds * 100 : null,
+    coveragePercentage: operatingSeconds > 0 ? coveredSeconds / operatingSeconds * 100 : null,
+  };
+}
+
+export function combineComfort(summaries: ComfortSummary[]): ComfortSummary {
+  return summarizeComfort(
+    summaries.reduce((sum, item) => sum + item.coveredSeconds, 0),
+    summaries.reduce((sum, item) => sum + item.comfortableSeconds, 0),
+    summaries.reduce((sum, item) => sum + item.operatingSeconds, 0),
+  );
+}
+
+function validatePeriod(start: Date, end: Date, now: Date): void {
+  if (![start, end, now].every((date) => Number.isFinite(date.getTime())) ||
+      start >= end || end > now) {
+    throw new Error('Período inválido: início deve ser anterior ao fim, que não pode superar o horário de referência.');
+  }
+}
+
+export async function environmentMetrics(
+  pool: Pool, environmentId: string, start: Date, end: Date, now: Date,
+): Promise<EnvironmentMetrics> {
+  validatePeriod(start, end, now);
+
+  const result = await pool.query<{
+    dev_id: string;
+    last_packet: Date | null;
+    operating_seconds: number;
+    covered_seconds: number;
+    comfortable_seconds: number;
+  }>(`
+    WITH ambiente AS (
+      SELECT a.*, l.fuso_horario, d.dev_id
+      FROM ambientes a
+      JOIN lojas l ON l.id = a.loja_id
+      JOIN dispositivos d ON d.ambiente_id = a.id
+      WHERE a.id = $1
+    ), dias AS (
+      SELECT a.*, dia::date AS dia
+      FROM ambiente a
+      CROSS JOIN LATERAL generate_series(
+        (($2::timestamptz AT TIME ZONE a.fuso_horario)::date - 1)::timestamp,
+        ($3::timestamptz AT TIME ZONE a.fuso_horario)::date::timestamp,
+        INTERVAL '1 day'
+      ) AS dia
+    ), horarios AS (
+      SELECT *, horario_funcionamento -> (ARRAY['dom','seg','ter','qua','qui','sex','sab'])[EXTRACT(DOW FROM dia)::int + 1] AS horario
+      FROM dias
+    ), janelas AS (
+      SELECT GREATEST($2::timestamptz, (dia + (horario->>0)::time) AT TIME ZONE fuso_horario) AS inicio,
+        LEAST($3::timestamptz,
+          (dia + (horario->>1)::time + CASE WHEN (horario->>1)::time <= (horario->>0)::time
+            THEN INTERVAL '1 day' ELSE INTERVAL '0' END) AT TIME ZONE fuso_horario) AS fim
+      FROM horarios WHERE jsonb_typeof(horario) = 'array'
+    ), funcionamento AS (
+      SELECT inicio, fim FROM janelas WHERE fim > inicio
+    ), leituras AS (
+      SELECT r.ts, r.temperatura,
+        LEAD(r.ts) OVER (ORDER BY r.ts) AS proxima
+      FROM leituras_tratadas r
+      JOIN ambiente a ON a.dev_id = r.dev_id
+      WHERE r.ts >= $2::timestamptz - INTERVAL '60 seconds'
+        AND r.ts < $3::timestamptz
+    ), intervalos AS (
+      SELECT r.temperatura,
+        GREATEST(r.ts, f.inicio) AS inicio,
+        LEAST(r.ts + INTERVAL '60 seconds', COALESCE(r.proxima, $3::timestamptz), f.fim) AS fim
+      FROM leituras r JOIN funcionamento f
+        ON r.ts < f.fim AND r.ts + INTERVAL '60 seconds' > f.inicio
+    ), duracoes AS (
+      SELECT temperatura, EXTRACT(EPOCH FROM (fim - inicio))::double precision AS segundos
+      FROM intervalos WHERE fim > inicio
+    )
+    SELECT a.dev_id,
+      (SELECT max(b.packet_ts) FROM telemetria_bruta b
+       WHERE b.dev_id = a.dev_id AND b.packet_ts <= $4::timestamptz) AS last_packet,
+      COALESCE((SELECT sum(EXTRACT(EPOCH FROM (fim - inicio))) FROM funcionamento), 0)::double precision AS operating_seconds,
+      COALESCE((SELECT sum(segundos) FROM duracoes), 0)::double precision AS covered_seconds,
+      COALESCE((SELECT sum(segundos) FROM duracoes
+        WHERE temperatura >= a.conforto_min_c AND temperatura <= a.conforto_max_c), 0)::double precision AS comfortable_seconds
+    FROM ambiente a
+  `, [environmentId, start, end, now]);
+
+  const row = result.rows[0];
+  if (!row) throw new Error(`Ambiente ou dispositivo não encontrado: ${environmentId}`);
+
+  return {
+    environmentId,
+    deviceId: row.dev_id,
+    status: deviceStatus(row.last_packet, now),
+    lastPacketAt: row.last_packet?.toISOString() ?? null,
+    comfort: summarizeComfort(row.covered_seconds, row.comfortable_seconds, row.operating_seconds),
+  };
+}
+
+export async function storeMetrics(
+  pool: Pool, storeId: string, start: Date, end: Date, now: Date,
+): Promise<{ environments: EnvironmentMetrics[]; comfort: ComfortSummary }> {
+  validatePeriod(start, end, now);
+
+  const store = await pool.query('SELECT id FROM lojas WHERE id = $1', [storeId]);
+  if (!store.rowCount) throw new Error(`Loja não encontrada: ${storeId}`);
+
+  const result = await pool.query<{ id: string }>('SELECT id FROM ambientes WHERE loja_id = $1 ORDER BY id', [storeId]);
+  const environments: EnvironmentMetrics[] = [];
+
+  for (const row of result.rows) {
+    environments.push(await environmentMetrics(pool, row.id, start, end, now));
+  }
+
+  return { environments, comfort: combineComfort(environments.map((item) => item.comfort)) };
+}
+
+export async function aggregateSeries(
+  pool: Pool, environmentId: string, start: Date, end: Date, now: Date,
+): Promise<SeriesBucket[]> {
+  validatePeriod(start, end, now);
+  const durationMs = end.getTime() - start.getTime();
+  const bucket = durationMs <= 24 * 60 * 60 * 1000 ? '5 minutes'
+    : durationMs <= 7 * 24 * 60 * 60 * 1000 ? '30 minutes' : '2 hours';
+
+  const exists = await pool.query('SELECT id FROM ambientes WHERE id = $1', [environmentId]);
+  if (!exists.rowCount) throw new Error(`Ambiente não encontrado: ${environmentId}`);
+
+  const result = await pool.query<{ bucket: Date; average: number; minimum: number; maximum: number; samples: string }>(`
+    SELECT time_bucket($4::interval, r.ts) AS bucket,
+      avg(r.temperatura)::double precision AS average,
+      min(r.temperatura)::double precision AS minimum,
+      max(r.temperatura)::double precision AS maximum,
+      count(*) AS samples
+    FROM leituras_tratadas r
+    JOIN dispositivos d ON d.dev_id = r.dev_id
+    WHERE d.ambiente_id = $1 AND r.ts >= $2 AND r.ts < $3
+    GROUP BY bucket ORDER BY bucket
+  `, [environmentId, start, end, bucket]);
+
+  return result.rows.map((row) => ({
+    timestamp: row.bucket.toISOString(),
+    average: row.average,
+    minimum: row.minimum,
+    maximum: row.maximum,
+    samples: Number(row.samples),
+  }));
+}
