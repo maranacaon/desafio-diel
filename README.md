@@ -48,7 +48,9 @@ O frontend fica em `http://localhost:5173` e o health check em `http://localhost
 
 ## Frontend
 
-O frontend usa Tailwind CSS compilado pelo Vite e tokens de identidade em `apps/frontend/src/styles.css`. Os logos fornecidos ficam em `apps/frontend/src/assets`; o layout e componentes visuais reutilizáveis ficam em `components/layout` e `components/ui`. A tela atual é uma fundação visual: ainda não consulta a API nem apresenta dados reais. Componentes shadcn/ui, tema escuro e as telas de rede e detalhe serão adicionados conforme a necessidade.
+O frontend usa Tailwind CSS compilado pelo Vite e tokens de identidade em `apps/frontend/src/styles.css`. Os logos fornecidos ficam em `apps/frontend/src/assets`; o layout e componentes visuais reutilizáveis ficam em `components/layout` e `components/ui`. O login consulta a API, recupera a sessão ao abrir a aplicação e permite sair; a área autenticada ainda é uma fundação visual, sem dados reais. Componentes shadcn/ui, tema escuro e as telas de rede e detalhe serão adicionados conforme a necessidade.
+
+Por padrão o frontend acessa a API em `http://localhost:3000`. Para outra URL, defina `VITE_API_BASE_URL` no ambiente do processo Vite antes de iniciá-lo. Use o mesmo hostname no frontend e na API para o cookie `SameSite=Strict`, e configure `FRONTEND_ORIGIN` com a origem exata do frontend. A recuperação de senha pela interface e uma política de privacidade não estão implementadas.
 
 Execute os testes unitários do frontend com `npm run test --workspace=@celsius/frontend`.
 
@@ -60,7 +62,7 @@ Execute o backend com `npm run dev:backend` depois de iniciar PostgreSQL e Redis
 
 Após `npm run db:seed`, defina uma senha individual para cada usuário de demonstração usando `npm run auth:senha -- <ID>`, por exemplo `USR-001`. O comando exige terminal interativo, pede a senha duas vezes sem exibi-la e não a recebe como argumento. O limite é de 12 a 256 unidades UTF-16 (alguns emojis e caracteres compostos ocupam mais de uma). O banco guarda somente o hash com salt (scrypt); a troca encerra sessões anteriores. O seed não redefine senhas. Os e-mails e IDs dos usuários estão no arquivo de cadastro fornecido; não inclua senhas nele.
 
-`POST /auth/login` recebe JSON com `email` e `senha`, valida a origem configurada em `FRONTEND_ORIGIN` e retorna os dados básicos do usuário com um cookie `HttpOnly`, `SameSite=Strict`, válido por 8 horas. O identificador da sessão é aleatório; o banco guarda apenas seu hash. `GET /auth/sessao` devolve o usuário autenticado. `POST /auth/logout` encerra a sessão e remove o cookie; também exige a origem configurada. O frontend deverá enviar requisições com `credentials: 'include'` e usar o mesmo hostname (`localhost`) para frontend e backend para que o cookie funcione.
+`POST /auth/login` recebe JSON com `email` e `senha`, valida a origem configurada em `FRONTEND_ORIGIN` e retorna os dados básicos do usuário com um cookie `HttpOnly`, `SameSite=Strict`, válido por 8 horas. O identificador da sessão é aleatório; o banco guarda apenas seu hash. `GET /auth/sessao` devolve o usuário autenticado. `POST /auth/logout` encerra a sessão e remove o cookie; também exige a origem configurada. O frontend envia requisições com `credentials: 'include'` e precisa usar o mesmo hostname (`localhost`) para frontend e backend para que o cookie funcione.
 
 E-mails são comparados sem diferenciar maiúsculas de minúsculas e devem ser únicos dessa forma. Se uma base existente tiver e-mails duplicados que diferem apenas por capitalização, corrija os cadastros antes de aplicar a migration `006_email_unico.sql`.
 
