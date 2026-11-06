@@ -12,7 +12,7 @@ export interface ComfortSummary {
 
 export interface EnvironmentMetrics {
   environmentId: string;
-  deviceId: string;
+  deviceId: string | null;
   status: DeviceStatus;
   lastPacketAt: string | null;
   comfort: ComfortSummary;
@@ -74,7 +74,7 @@ export async function environmentMetrics(
   validatePeriod(start, end, now);
 
   const result = await pool.query<{
-    dev_id: string;
+    dev_id: string | null;
     last_packet: Date | null;
     operating_seconds: number;
     covered_seconds: number;
@@ -84,7 +84,7 @@ export async function environmentMetrics(
       SELECT a.*, l.fuso_horario, d.dev_id
       FROM ambientes a
       JOIN lojas l ON l.id = a.loja_id
-      JOIN dispositivos d ON d.ambiente_id = a.id
+      LEFT JOIN dispositivos d ON d.ambiente_id = a.id
       WHERE a.id = $1
     ), dias AS (
       SELECT a.*, dia::date AS dia
@@ -133,7 +133,7 @@ export async function environmentMetrics(
   `, [environmentId, start, end, now]);
 
   const row = result.rows[0];
-  if (!row) throw new Error(`Ambiente ou dispositivo não encontrado: ${environmentId}`);
+  if (!row) throw new Error(`Ambiente não encontrado: ${environmentId}`);
 
   return {
     environmentId,

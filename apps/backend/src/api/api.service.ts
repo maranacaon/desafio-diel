@@ -1,0 +1,137 @@
+import { BadRequestException, Inject, Injectable, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
+import { Pool } from 'pg';
+import { aggregateSeries, DeviceStatus, environmentMetrics, storeMetrics } from '../metrics/metrics';
+import { DATABASE, REDIS, RedisClient } from './tokens';
+
+type Period = 'dia' | 'semana' | '30dias';
+export type PeriodRequest = Period | { start: Date; end: Date };
+type StoreStatus = DeviceStatus | 'parcial';
+
+interface StoreOptions {
+  cliente?: string;
+  busca?: string;
+  status: 'todos' | StoreStatus;
+  ordenar: 'nome' | 'cidade' | 'conforto';
+  ordem: 'asc' | 'desc';
+  pagina: number;
+  limite: number;
+  periodo: PeriodRequest;
+}
+
+interface StoreRow {
+  id: string;
+  nome: string;
+  cidade: string;
+  uf: string;
+  cliente_id: string;
+  cliente_nome: string;
+  latitude: number;
+  longitude: number;
+  fuso_horario: string;
+  horario_funcionamento: unknown;
+}
+
+@Injectable()
+export class ApiService {
+  constructor(
+    @Inject(DATABASE) private readonly pool: Pool,
+    @Inject(REDIS) private readonly redis: RedisClient,
+  ) {}
+
+  private async period(periodo: PeriodRequest) {
+    const prefix = process.env.INGEST_CACHE_PREFIX ?? 'celsius:telemetry';
+    const clock = await this.redis.get(`${prefix}:clock`);
+    const end = clock ? new Date(clock) : null;
+
+    if (!end || !Number.isFinite(end.getTime())) {
+      throw new ServiceUnavailableException('Relógio da ingestão indisponível. Execute a ingestão de telemetria.');
+    }
+
+    if (typeof periodo !== 'string') {
+      if (periodo.end > end) throw new BadRequestException('O fim do período não pode superar o relógio da ingestão.');
+      return { start: periodo.start, end: periodo.end, now: end };
+    }
+
+    const days = periodo === 'dia' ? 1 : periodo === 'semana' ? 7 : 30;
+    return { start: new Date(end.getTime() - days * 86400000), end, now: end };
+  }
+
+  async listStores(options: StoreOptions) {
+    const { start, end, now } = await this.period(options.periodo);
+    const rows = await this.pool.query<StoreRow>(`
+      SELECT l.id, l.nome, l.cidade, l.uf, l.cliente_id, c.nome AS cliente_nome,
+        l.latitude, l.longitude, l.fuso_horario, l.horario_funcionamento
+      FROM lojas l JOIN clientes c ON c.id = l.cliente_id
+      WHERE ($1::text IS NULL OR l.cliente_id = $1)
+        AND ($2::text IS NULL OR strpos(lower(l.nome), lower($2)) > 0
+          OR strpos(lower(l.cidade), lower($2)) > 0 OR strpos(lower(c.nome), lower($2)) > 0)
+      ORDER BY l.id
+    `, [options.cliente ?? null, options.busca ?? null]);
+
+    const stores = [];
+
+    for (const row of rows.rows) {
+      const metrics = await storeMetrics(this.pool, row.id, start, end, now);
+      const statuses = metrics.environments.map((environment) => environment.status);
+      let status: StoreStatus = 'parcial';
+      if (!statuses.length || statuses.every((item) => item === 'sem_dados')) status = 'sem_dados';
+      else if (statuses.every((item) => item === 'online')) status = 'online';
+      else if (statuses.some((item) => item === 'offline')) status = 'offline';
+
+      stores.push({ ...row, status, conforto: metrics.comfort, ambientes: metrics.environments });
+    }
+
+    const filtered = stores.filter((store) => options.status === 'todos' || store.status === options.status);
+    const sign = options.ordem === 'asc' ? 1 : -1;
+    filtered.sort((a, b) => {
+      if (options.ordenar === 'conforto') {
+        const left = a.conforto.percentage;
+        const right = b.conforto.percentage;
+        if (left === null || right === null) return left === right ? a.id.localeCompare(b.id) : left === null ? 1 : -1;
+        return sign * (left - right) || a.id.localeCompare(b.id);
+      }
+      return sign * a[options.ordenar].localeCompare(b[options.ordenar], 'pt-BR') || a.id.localeCompare(b.id);
+    });
+
+    const total = filtered.length;
+    const offset = (options.pagina - 1) * options.limite;
+    return {
+      dados: filtered.slice(offset, offset + options.limite),
+      paginacao: { pagina: options.pagina, limite: options.limite, total, paginas: Math.ceil(total / options.limite) },
+      periodo: { inicio: start.toISOString(), fim: end.toISOString(), referencia: now.toISOString() },
+    };
+  }
+
+  private async findEnvironment(id: string) {
+    const result = await this.pool.query(`
+      SELECT a.id, a.nome, a.loja_id, a.conforto_min_c::float8 AS conforto_min_c,
+        a.conforto_max_c::float8 AS conforto_max_c, a.horario_funcionamento,
+        l.nome AS loja_nome, l.fuso_horario, d.dev_id
+      FROM ambientes a JOIN lojas l ON l.id = a.loja_id
+      LEFT JOIN dispositivos d ON d.ambiente_id = a.id WHERE a.id = $1
+    `, [id]);
+
+    const row = result.rows[0];
+    if (!row) throw new NotFoundException('Ambiente não encontrado.');
+    return row;
+  }
+
+  async environment(id: string, periodo: PeriodRequest) {
+    const ambiente = await this.findEnvironment(id);
+    const { start, end, now } = await this.period(periodo);
+    const metrics = await environmentMetrics(this.pool, id, start, end, now);
+    return { ambiente, indicadores: metrics, periodo: { inicio: start.toISOString(), fim: end.toISOString(), referencia: now.toISOString() } };
+  }
+
+  async series(id: string, periodo: PeriodRequest) {
+    await this.findEnvironment(id);
+    const { start, end, now } = await this.period(periodo);
+    const dados = await aggregateSeries(this.pool, id, start, end, now);
+    const duration = end.getTime() - start.getTime();
+    return {
+      dados,
+      intervalo_minutos: duration <= 86400000 ? 5 : duration <= 7 * 86400000 ? 30 : 120,
+      periodo: { inicio: start.toISOString(), fim: end.toISOString(), referencia: now.toISOString() },
+    };
+  }
+}

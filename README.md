@@ -12,7 +12,7 @@ O projeto conta atualmente com:
 - endpoint inicial `GET /health`;
 - interface visual inicial preparada para receber o dashboard.
 - modelagem do cadastro e ingestão de telemetria a partir do arquivo JSONL;
-- cálculos de status, conforto e agregação disponíveis pelo terminal.
+- cálculos de status, conforto e agregação disponíveis pelo terminal e por API REST.
 
 ## Como executar
 
@@ -37,6 +37,38 @@ npm run dev:backend
 ```
 
 O frontend fica em `http://localhost:5173` e o health check em `http://localhost:3000/health`.
+
+## API REST
+
+Execute o backend com `npm run dev:backend` depois de iniciar PostgreSQL e Redis, aplicar as migrations, carregar o cadastro e executar a ingestão. A API ainda **não possui autenticação ou isolamento entre clientes**: destina-se exclusivamente ao ambiente local e não deve ser exposta publicamente.
+
+| Método e rota | Descrição |
+| --- | --- |
+| `GET /health` | Confirma que o processo HTTP responde; não verifica a saúde das dependências. |
+| `GET /lojas` | Lojas, indicadores e ambientes, com filtros, ordenação e paginação. |
+| `GET /ambientes/:id` | Cadastro, dispositivo e indicadores de um ambiente. |
+| `GET /ambientes/:id/serie` | Série agregada de um ambiente. |
+
+Todas as consultas de dados aceitam `periodo=dia`, `semana` ou `30dias` (padrão `dia`), ou `inicio` e `fim` em ISO 8601 com fuso explícito, sem combinar com `periodo`. O intervalo personalizado é `[inicio, fim)`, com duração máxima de 30 dias e fim até o relógio de ingestão. O campo `periodo` da resposta contém início, fim e referência; status usa a referência mesmo quando o período é anterior.
+
+`GET /lojas` aceita também:
+
+- `cliente`: ID exato do cliente; `busca`: parte do nome da loja, cidade ou cliente, sem distinguir maiúsculas.
+- `status`: `online`, `offline`, `sem_dados`, `parcial` ou `todos` (padrão). Loja `online` tem todos os ambientes online; `offline` tem ao menos um offline; `sem_dados` não tem ambientes ou nenhum tem dados; `parcial` combina ambientes online e sem dados.
+- `ordenar`: `nome` (padrão), `cidade` ou `conforto`; `ordem`: `asc` (padrão) ou `desc`. Conforto sem dados fica no final.
+- `pagina` (padrão 1) e `limite` (padrão 20, máximo 100). A resposta contém `dados` e `paginacao` com `pagina`, `limite`, `total` e `paginas`.
+
+Exemplos:
+
+```text
+http://localhost:3000/lojas?cliente=CLI-001&pagina=1&limite=10&ordenar=nome
+http://localhost:3000/ambientes/AMB-001?periodo=semana
+http://localhost:3000/ambientes/AMB-001/serie?inicio=2026-02-10T00:00:00Z&fim=2026-02-11T00:00:00Z
+```
+
+Parâmetros inválidos retornam HTTP 400, ambiente desconhecido retorna 404 e relógio ausente no Redis retorna 503. As séries não incluem pontos para intervalos vazios. O relógio usado vem de `celsius:telemetry:clock` no Redis; o histórico é consultado no PostgreSQL, não no cache. A listagem calcula métricas de todas as lojas candidatas antes de filtrar status e paginar, para manter o resultado correto; essa abordagem ainda precisa de otimização e testes de carga para centenas de lojas.
+
+As limitações de referência histórica descritas em **Indicadores e agregações** também se aplicam à API. Ainda faltam a contagem de ambientes atualmente fora da faixa, SSE/WebSocket e documentação OpenAPI.
 
 ## Ingestão de telemetria
 
