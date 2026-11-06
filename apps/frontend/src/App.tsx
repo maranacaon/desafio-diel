@@ -11,6 +11,7 @@ export function App() {
   if (session.status === 'loading') {
     return <main className="flex min-h-screen items-center justify-center" role="status">Verificando sessão...</main>;
   }
+
   if (session.status === 'error') {
     return (
       <main className="flex min-h-screen items-center justify-center px-6">
@@ -21,6 +22,7 @@ export function App() {
       </main>
     );
   }
+
   if (session.status === 'anonymous') {
     return <LoginPage busy={busy} error={actionError} onLogin={signIn} />;
   }

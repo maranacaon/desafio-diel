@@ -22,7 +22,9 @@ export function useAuth() {
 
   useEffect(() => {
     const controller = new AbortController();
+
     setSession({ status: 'loading' });
+
     authApi.getSession(controller.signal).then((user) => {
       if (!controller.signal.aborted) {
         setSession(user ? { status: 'authenticated', user } : { status: 'anonymous' });
@@ -30,12 +32,14 @@ export function useAuth() {
     }).catch((error: unknown) => {
       if (!controller.signal.aborted) setSession({ status: 'error', message: errorMessage(error) });
     });
+
     return () => controller.abort();
   }, [attempt]);
 
   const signIn = useCallback(async (email: string, password: string) => {
     setBusy(true);
     setActionError('');
+
     try {
       const user = await authApi.login(email, password);
       setSession({ status: 'authenticated', user });
@@ -49,6 +53,7 @@ export function useAuth() {
   const signOut = useCallback(async () => {
     setBusy(true);
     setActionError('');
+
     try {
       await authApi.logout();
       setSession({ status: 'anonymous' });
@@ -60,5 +65,6 @@ export function useAuth() {
   }, []);
 
   const retry = useCallback(() => setAttempt((value) => value + 1), []);
+
   return { session, busy, actionError, signIn, signOut, retry };
 }
