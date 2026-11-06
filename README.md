@@ -10,7 +10,7 @@ O projeto conta atualmente com:
 - `apps/backend`: NestJS + TypeScript;
 - workspace npm para executar os dois projetos;
 - endpoint inicial `GET /health`;
-- interface visual inicial preparada para receber o dashboard.
+- fundação visual do frontend com Tailwind CSS, componentes reutilizáveis e identidade Celsius 360;
 - modelagem do cadastro e ingestão de telemetria a partir do arquivo JSONL;
 - cálculos de status, conforto e agregação disponíveis pelo terminal e por API REST.
 
@@ -37,6 +37,12 @@ npm run dev:backend
 ```
 
 O frontend fica em `http://localhost:5173` e o health check em `http://localhost:3000/health`.
+
+## Frontend
+
+O frontend usa Tailwind CSS compilado pelo Vite e tokens de identidade em `apps/frontend/src/styles.css`. Os logos fornecidos ficam em `apps/frontend/src/assets`; o layout e componentes visuais reutilizáveis ficam em `components/layout` e `components/ui`. A tela atual é uma fundação visual: ainda não consulta a API nem apresenta dados reais. Componentes shadcn/ui, tema escuro e as telas de rede e detalhe serão adicionados conforme a necessidade.
+
+Execute os testes unitários do frontend com `npm run test --workspace=@celsius/frontend`.
 
 ## API REST
 
