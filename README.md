@@ -43,9 +43,13 @@ Coloque os arquivos de apoio na pasta ignorada `Desafio-Tecnico-Dev-Fullstack-Se
 
 O timestamp local do pacote corresponde à última amostra e é convertido para UTC com o deslocamento `GMT`. O pacote original é guardado como texto e identificado pelo SHA-256 dos seus bytes UTF-8 (sem a quebra de linha), além de dispositivo e instante. Pacotes idênticos não são inseridos novamente, mas pacotes de conteúdo diferente no mesmo instante são preservados. Falhas de leitura ou validação interrompem o processamento com o número da linha; lotes anteriores permanecem persistidos e o comando pode ser repetido. Um bloqueio no PostgreSQL impede duas ingestões simultâneas.
 
+Cada valor da lista é associado ao seu instante: a última amostra usa o timestamp do pacote e as anteriores são calculadas retrocedendo pelo `samplingTime`. As leituras `-127` e `85 °C` são excluídas da série tratada, mas permanecem no pacote bruto; não há interpolação de lacunas. Para o mesmo dispositivo e instante, prevalece a última **leitura válida** na ordem do arquivo, inclusive quando chega em um pacote atrasado. A gravação bruta e a tratada de cada lote ocorre na mesma transação.
+
+Para preencher a série após atualizar uma instalação existente, execute novamente `npm run db:migrate` e `npm run telemetry:ingest`. A precedência das leituras usa o número da linha: a reexecução idempotente pressupõe o **mesmo arquivo, na mesma ordem**. Arquivos diferentes ou reordenados ainda não têm identificador de origem nem suporte a reprocessamento seguro.
+
 Após cada lote persistido, o Redis recebe a última amostra de cada dispositivo na chave `celsius:telemetry:device:<dev_id>`; timestamps mais antigos não substituem o estado mais recente. Em caso de empate, prevalece a última ocorrência no arquivo. `celsius:telemetry:clock` guarda o timestamp do último pacote processado, inclusive se estiver atrasado. Caso o Redis falhe após a gravação no PostgreSQL, o comando falha: execute-o novamente com o mesmo arquivo para reconstruir o cache sem duplicar os dados. Ao repetir o arquivo, o relógio avança novamente desde o início enquanto os estados dos dispositivos não retrocedem. O cache ainda não calcula status ou descarta leituras espúrias.
 
-Esta etapa reproduz o arquivo diretamente; MQTT, série tratada, regras de conforto/status e transmissão em tempo real ainda não foram implementados.
+Esta etapa reproduz o arquivo diretamente; MQTT, agregações, regras de conforto/status e transmissão em tempo real ainda não foram implementados.
 
 Para validar a ingestão:
 
@@ -64,7 +68,7 @@ Migrations SQL versionadas em [`apps/backend/src/database/migrations`](./apps/ba
 - **Telemetria bruta** (`telemetria_bruta`): hypertable do TimescaleDB, particionada por dia, com compressão após 7 dias. A coluna `payload_original` preserva o texto recebido; registros anteriores à migration podem ter esse campo nulo. Escrita em lote e compressão são escolhas voltadas à escala, mas a capacidade de 20 GB/dia ainda precisa de testes de carga e planejamento de retenção.
   - Sem chave estrangeira para `dispositivos`: os dados trazem pacotes de um dispositivo não cadastrado (`IOT099`, 481 pacotes) que não podem ser perdidos nem bloquear a ingestão.
   - Chave primária `(dev_id, packet_ts, payload_hash)`: a reingestão é idempotente. Os dados trazem 1.099 pares `(dev_id, timestamp)` repetidos; pacotes idênticos são descartados, e pacotes com mesmo timestamp e conteúdo diferente são preservados para análise.
-- **Série tratada** (`leituras_tratadas`): tabela preparada para uma amostra por dispositivo e instante. O tratamento de duplicatas e valores espúrios (há leituras de `-127` e `85`) ainda será implementado.
+- **Série tratada** (`leituras_tratadas`): uma amostra válida por dispositivo e instante, com a sequência de origem para desempate e reprocessamento idempotente do mesmo arquivo.
 - **Temperatura externa** (`temperatura_externa`): histórico horário por cidade (Open-Meteo).
 - **Redis**: cache da última leitura bruta de cada dispositivo; o cálculo de status e sua utilização pela visão da rede ainda serão implementados.
 
