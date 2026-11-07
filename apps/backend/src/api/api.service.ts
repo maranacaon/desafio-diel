@@ -1,8 +1,9 @@
 import { BadRequestException, Inject, Injectable, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
 import { Pool } from 'pg';
 import { aggregateSeries, DeviceStatus, environmentMetrics, storeMetrics } from '../metrics/metrics';
-import { DATABASE, REDIS, RedisClient } from './tokens';
+import { DATABASE } from './tokens';
 import { AuthUser } from '../auth/auth.service';
+import { replaySnapshot } from '../telemetry/replay';
 
 type Period = 'dia' | 'semana' | '30dias';
 export type PeriodRequest = Period | { start: Date; end: Date };
@@ -36,29 +37,26 @@ interface StoreRow {
 export class ApiService {
   constructor(
     @Inject(DATABASE) private readonly pool: Pool,
-    @Inject(REDIS) private readonly redis: RedisClient,
   ) {}
 
-  private async period(periodo: PeriodRequest) {
-    const prefix = process.env.INGEST_CACHE_PREFIX ?? 'celsius:telemetry';
-    const clock = await this.redis.get(`${prefix}:clock`);
-    const end = clock ? new Date(clock) : null;
+  private async period(periodo: PeriodRequest, requested?: { id: string; sequence: string }) {
+    const snapshot = await replaySnapshot(this.pool, requested);
 
-    if (!end || !Number.isFinite(end.getTime())) {
-      throw new ServiceUnavailableException('Relógio da ingestão indisponível. Execute a ingestão de telemetria.');
-    }
+    if (!snapshot) throw new ServiceUnavailableException('Fotografia da ingestão indisponível. Execute a ingestão de telemetria.');
+
+    const end = snapshot.now;
 
     if (typeof periodo !== 'string') {
       if (periodo.end > end) throw new BadRequestException('O fim do período não pode superar o relógio da ingestão.');
-      return { start: periodo.start, end: periodo.end, now: end };
+      return { start: periodo.start, end: periodo.end, snapshot };
     }
 
     const days = periodo === 'dia' ? 1 : periodo === 'semana' ? 7 : 30;
-    return { start: new Date(end.getTime() - days * 86400000), end, now: end };
+    return { start: new Date(end.getTime() - days * 86400000), end, snapshot };
   }
 
   async listStores(options: StoreOptions, user: AuthUser) {
-    const { start, end, now } = await this.period(options.periodo);
+    const { start, end, snapshot } = await this.period(options.periodo);
     const rows = await this.pool.query<StoreRow>(`
       SELECT l.id, l.nome, l.cidade, l.uf, l.cliente_id, c.nome AS cliente_nome,
         l.latitude, l.longitude, l.fuso_horario, l.horario_funcionamento
@@ -81,7 +79,7 @@ export class ApiService {
     const stores = [];
 
     for (const row of rows.rows) {
-      const metrics = await storeMetrics(this.pool, row.id, start, end, now);
+      const metrics = await storeMetrics(this.pool, row.id, start, end, snapshot);
       const statuses = metrics.environments.map((environment) => environment.status);
       let status: StoreStatus = 'parcial';
       if (!statuses.length || statuses.every((item) => item === 'sem_dados')) status = 'sem_dados';
@@ -117,7 +115,13 @@ export class ApiService {
     return {
       dados: filtered.slice(offset, offset + options.limite),
       paginacao: { pagina: options.pagina, limite: options.limite, total, paginas: Math.ceil(total / options.limite) },
-      periodo: { inicio: start.toISOString(), fim: end.toISOString(), referencia: now.toISOString() },
+      periodo: {
+        inicio: start.toISOString(),
+        fim: end.toISOString(),
+        referencia: snapshot.now.toISOString(),
+        reproducao: snapshot.id,
+        sequencia: snapshot.sequence,
+      },
     };
   }
 
@@ -141,20 +145,38 @@ export class ApiService {
 
   async environment(id: string, periodo: PeriodRequest, user: AuthUser) {
     const ambiente = await this.findEnvironment(id, user);
-    const { start, end, now } = await this.period(periodo);
-    const metrics = await environmentMetrics(this.pool, id, start, end, now);
-    return { ambiente, indicadores: metrics, periodo: { inicio: start.toISOString(), fim: end.toISOString(), referencia: now.toISOString() } };
+    const { start, end, snapshot } = await this.period(periodo);
+    const metrics = await environmentMetrics(this.pool, id, start, end, snapshot);
+
+    return {
+      ambiente,
+      indicadores: metrics,
+      periodo: {
+        inicio: start.toISOString(),
+        fim: end.toISOString(),
+        referencia: snapshot.now.toISOString(),
+        reproducao: snapshot.id,
+        sequencia: snapshot.sequence,
+      },
+    };
   }
 
-  async series(id: string, periodo: PeriodRequest, user: AuthUser) {
+  async series(id: string, periodo: PeriodRequest, user: AuthUser, requested?: { id: string; sequence: string }) {
     await this.findEnvironment(id, user);
-    const { start, end, now } = await this.period(periodo);
-    const dados = await aggregateSeries(this.pool, id, start, end, now);
+    const { start, end, snapshot } = await this.period(periodo, requested);
+    const dados = await aggregateSeries(this.pool, id, start, end, snapshot);
     const duration = end.getTime() - start.getTime();
+
     return {
       dados,
       intervalo_minutos: duration <= 86400000 ? 5 : duration <= 7 * 86400000 ? 30 : 120,
-      periodo: { inicio: start.toISOString(), fim: end.toISOString(), referencia: now.toISOString() },
+      periodo: {
+        inicio: start.toISOString(),
+        fim: end.toISOString(),
+        referencia: snapshot.now.toISOString(),
+        reproducao: snapshot.id,
+        sequencia: snapshot.sequence,
+      },
     };
   }
 }

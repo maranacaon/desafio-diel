@@ -1,7 +1,13 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { getEnvironment } from './environment-api';
 
-const period = { inicio: '2026-01-01T00:00:00.000Z', fim: '2026-01-02T00:00:00.000Z', referencia: '2026-01-02T00:00:00.000Z' };
+const period = {
+  inicio: '2026-01-01T00:00:00.000Z',
+  fim: '2026-01-02T00:00:00.000Z',
+  referencia: '2026-01-02T00:00:00.000Z',
+  reproducao: '00000000-0000-4000-8000-000000000001',
+  sequencia: '5',
+};
 const detail = {
   ambiente: { id: 'A1', nome: 'Sala', loja_nome: 'Loja', fuso_horario: 'America/Recife', dev_id: 'D1', conforto_min_c: 21, conforto_max_c: 25 },
   indicadores: { status: 'online', lastPacketAt: null, comfort: { percentage: 80, coveragePercentage: 50 } },
@@ -25,6 +31,8 @@ describe('API de ambientes', () => {
     const url = new URL(fetchMock.mock.calls[1][0]);
     expect(url.searchParams.get('inicio')).toBe(period.inicio);
     expect(url.searchParams.get('fim')).toBe(period.fim);
+    expect(url.searchParams.get('reproducao')).toBe(period.reproducao);
+    expect(url.searchParams.get('sequencia')).toBe(period.sequencia);
     expect(fetchMock.mock.calls[1][1]).toMatchObject({ credentials: 'include', signal: controller.signal });
   });
 
@@ -43,11 +51,13 @@ describe('API de ambientes', () => {
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(response({ ...detail, ambiente: { ...detail.ambiente, fuso_horario: 'inválido' } }))
       .mockResolvedValueOnce(response(detail)).mockResolvedValueOnce(response({ ...series, periodo: { ...period, fim: '2026-01-03T00:00:00.000Z' } }))
-      .mockResolvedValueOnce(response(detail)).mockResolvedValueOnce(response({ ...series, dados: [{ ...series.dados[0], average: 99 }] }));
+      .mockResolvedValueOnce(response(detail)).mockResolvedValueOnce(response({ ...series, dados: [{ ...series.dados[0], average: 99 }] }))
+      .mockResolvedValueOnce(response(detail)).mockResolvedValueOnce(response({ ...series, periodo: { ...period, sequencia: '6' } }));
     vi.stubGlobal('fetch', fetchMock);
     const signal = new AbortController().signal;
 
     await expect(getEnvironment('A1', 'dia', signal)).rejects.toThrow('resposta inválida');
+    await expect(getEnvironment('A1', 'dia', signal)).rejects.toThrow('série inválida');
     await expect(getEnvironment('A1', 'dia', signal)).rejects.toThrow('série inválida');
     await expect(getEnvironment('A1', 'dia', signal)).rejects.toThrow('série inválida');
   });

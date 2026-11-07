@@ -10,7 +10,7 @@ export interface EnvironmentDetail {
     status: 'online' | 'offline' | 'sem_dados'; lastPacketAt: string | null;
     comfort: { percentage: number | null; coveragePercentage: number | null };
   };
-  periodo: { inicio: string; fim: string; referencia: string };
+  periodo: { inicio: string; fim: string; referencia: string; reproducao: string; sequencia: string };
 }
 
 export interface SeriesPoint {
@@ -24,7 +24,7 @@ export interface SeriesPoint {
 export interface EnvironmentSeries {
   dados: SeriesPoint[];
   intervalo_minutos: number;
-  periodo: { inicio: string; fim: string; referencia: string };
+  periodo: { inicio: string; fim: string; referencia: string; reproducao: string; sequencia: string };
 }
 
 function object(value: unknown): value is Record<string, unknown> {
@@ -41,7 +41,9 @@ function date(value: unknown): value is string {
 
 function period(value: unknown): boolean {
   return object(value) && date(value.inicio) && date(value.fim) && date(value.referencia) &&
-    Date.parse(value.inicio) < Date.parse(value.fim);
+    Date.parse(value.inicio) < Date.parse(value.fim) &&
+    typeof value.reproducao === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value.reproducao) &&
+    typeof value.sequencia === 'string' && /^[1-9]\d*$/.test(value.sequencia);
 }
 
 function percent(value: unknown): boolean {
@@ -112,9 +114,17 @@ export async function getEnvironment(id: string, selectedPeriod: Period, signal:
   const detail = await json(`${path}?periodo=${selectedPeriod}`, signal);
   if (!isDetail(detail) || detail.ambiente.id !== id) throw new AuthApiError('A API retornou uma resposta inválida.');
 
-  const params = new URLSearchParams({ inicio: detail.periodo.inicio, fim: detail.periodo.fim });
+  const params = new URLSearchParams({
+    inicio: detail.periodo.inicio,
+    fim: detail.periodo.fim,
+    reproducao: detail.periodo.reproducao,
+    sequencia: detail.periodo.sequencia,
+  });
   const series = await json(`${path}/serie?${params}`, signal);
-  if (!isSeries(series) || series.periodo.inicio !== detail.periodo.inicio || series.periodo.fim !== detail.periodo.fim) {
+
+  if (!isSeries(series) || series.periodo.inicio !== detail.periodo.inicio || series.periodo.fim !== detail.periodo.fim ||
+      series.periodo.referencia !== detail.periodo.referencia || series.periodo.reproducao !== detail.periodo.reproducao ||
+      series.periodo.sequencia !== detail.periodo.sequencia) {
     throw new AuthApiError('A API retornou uma série inválida.');
   }
 
