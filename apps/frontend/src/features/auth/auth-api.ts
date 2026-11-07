@@ -24,7 +24,7 @@ function isAuthUser(value: unknown): value is AuthUser {
     (typeof user.cliente_id === 'string' || user.cliente_id === null);
 }
 
-async function request(path: string, options: RequestInit = {}): Promise<Response> {
+export async function request(path: string, options: RequestInit = {}): Promise<Response> {
   let response: Response;
 
   try {

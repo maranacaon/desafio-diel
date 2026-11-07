@@ -66,5 +66,10 @@ export function useAuth() {
 
   const retry = useCallback(() => setAttempt((value) => value + 1), []);
 
-  return { session, busy, actionError, signIn, signOut, retry };
+  const expireSession = useCallback(() => {
+    setActionError('Sua sessão expirou. Entre novamente para continuar.');
+    setSession({ status: 'anonymous' });
+  }, []);
+
+  return { session, busy, actionError, signIn, signOut, retry, expireSession };
 }
