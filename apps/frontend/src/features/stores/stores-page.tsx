@@ -4,7 +4,10 @@ import { StoreCard } from './components/store-card';
 import { StoreFiltersPanel } from './components/store-filters';
 import { useStores } from './use-stores';
 
-export function StoresPage({ onSessionExpired }: { onSessionExpired: () => void }) {
+export function StoresPage({ onSessionExpired, onSelectEnvironment }: {
+  onSessionExpired: () => void;
+  onSelectEnvironment: (id: string) => void;
+}) {
   const { filters, search, setSearch, state, updateFilters, setPage, retry } = useStores(onSessionExpired);
 
   return (
@@ -44,7 +47,7 @@ export function StoresPage({ onSessionExpired }: { onSessionExpired: () => void 
               <p className="rounded-2xl border border-slate-200 bg-white p-6 text-sm text-muted">Nenhuma loja encontrada para os filtros selecionados.</p>
             ) : (
               <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-                {state.data.dados.map((store) => <StoreCard key={store.id} store={store} />)}
+                {state.data.dados.map((store) => <StoreCard key={store.id} store={store} onSelectEnvironment={onSelectEnvironment} />)}
               </div>
             )}
 

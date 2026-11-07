@@ -9,7 +9,7 @@ const result = {
   dados: [{
     id: 'L1', nome: 'Loja', cidade: 'Recife', uf: 'PE', cliente_nome: 'Cliente',
     status: 'online', conforto: { percentage: 80, coveragePercentage: null },
-    ambientes: [{ environmentId: 'A1', status: 'online' }],
+    ambientes: [{ environmentId: 'A1', nome: 'Sala', status: 'online' }],
   }],
   paginacao: { pagina: 2, limite: 20, total: 21, paginas: 2 },
   periodo: { inicio: '2026-01-01T00:00:00Z', fim: '2026-01-02T00:00:00Z', referencia: '2026-01-02T00:00:00Z' },

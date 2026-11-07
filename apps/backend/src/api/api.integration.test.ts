@@ -118,6 +118,7 @@ test('API filtra e pagina lojas, serve ambientes e valida solicitações', async
       assert.equal(first.body.paginacao.paginas, 3);
       assert.equal(first.body.dados[0].id, 'L3');
       assert.equal(first.body.dados[0].status, 'sem_dados');
+      assert.equal(first.body.dados[0].ambientes[0].nome, 'Sala sem dispositivo');
 
       const filtered = await get('/lojas?cliente=C1&busca=recife&status=online');
       assert.equal(filtered.body.paginacao.total, 1);

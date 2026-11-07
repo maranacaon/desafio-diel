@@ -12,7 +12,7 @@ export interface Store {
   cliente_nome: string;
   status: StoreStatus;
   conforto: { percentage: number | null; coveragePercentage: number | null };
-  ambientes: { environmentId: string; status: 'online' | 'offline' | 'sem_dados' }[];
+  ambientes: { environmentId: string; nome: string; status: 'online' | 'offline' | 'sem_dados' }[];
 }
 
 export interface StoresResponse {
@@ -46,7 +46,7 @@ function isStore(value: unknown): value is Store {
     typeof value.cliente_nome === 'string' &&
     (value.status === 'online' || value.status === 'offline' || value.status === 'sem_dados' || value.status === 'parcial') &&
     percentage(value.conforto.percentage) && percentage(value.conforto.coveragePercentage) &&
-    value.ambientes.every((item: unknown) => record(item) && typeof item.environmentId === 'string' &&
+    value.ambientes.every((item: unknown) => record(item) && typeof item.environmentId === 'string' && typeof item.nome === 'string' &&
       (item.status === 'online' || item.status === 'offline' || item.status === 'sem_dados'));
 }
 
