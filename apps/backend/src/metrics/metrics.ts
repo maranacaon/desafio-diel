@@ -1,4 +1,5 @@
 import { Pool } from 'pg';
+import { ReplaySnapshot } from '../telemetry/replay';
 
 export type DeviceStatus = 'online' | 'offline' | 'sem_dados';
 
@@ -69,8 +70,9 @@ function validatePeriod(start: Date, end: Date, now: Date): void {
 }
 
 export async function environmentMetrics(
-  pool: Pool, environmentId: string, start: Date, end: Date, now: Date,
+  pool: Pool, environmentId: string, start: Date, end: Date, snapshot: ReplaySnapshot,
 ): Promise<EnvironmentMetrics> {
+  const { now } = snapshot;
   validatePeriod(start, end, now);
 
   const result = await pool.query<{
@@ -105,32 +107,38 @@ export async function environmentMetrics(
       FROM horarios WHERE jsonb_typeof(horario) = 'array'
     ), funcionamento AS (
       SELECT inicio, fim FROM janelas WHERE fim > inicio
-    ), leituras AS (
-      SELECT r.ts, r.temperatura,
-        LEAD(r.ts) OVER (ORDER BY r.ts) AS proxima
-      FROM leituras_tratadas r
-      JOIN ambiente a ON a.dev_id = r.dev_id
-      WHERE r.ts >= $2::timestamptz - INTERVAL '60 seconds'
-        AND r.ts < $3::timestamptz
     ), intervalos AS (
       SELECT r.temperatura,
         GREATEST(r.ts, f.inicio) AS inicio,
         LEAST(r.ts + INTERVAL '60 seconds', COALESCE(r.proxima, $3::timestamptz), f.fim) AS fim
-      FROM leituras r JOIN funcionamento f
-        ON r.ts < f.fim AND r.ts + INTERVAL '60 seconds' > f.inicio
+      FROM funcionamento f
+      CROSS JOIN LATERAL (
+        SELECT v.ts, v.temperatura, LEAD(v.ts) OVER (ORDER BY v.ts) AS proxima
+        FROM (
+          SELECT DISTINCT ON (r.ts) r.ts, r.temperatura
+          FROM reproducao_leituras r
+          JOIN ambiente a ON a.dev_id = r.dev_id
+          WHERE r.reproducao_id = $5::uuid AND r.sequencia <= $6::bigint
+            AND r.ts >= GREATEST($2::timestamptz, f.inicio) - INTERVAL '60 seconds'
+            AND r.ts < f.fim
+          ORDER BY r.ts, r.sequencia DESC
+        ) v
+      ) r
+      WHERE r.ts + INTERVAL '60 seconds' > f.inicio
     ), duracoes AS (
       SELECT temperatura, EXTRACT(EPOCH FROM (fim - inicio))::double precision AS segundos
       FROM intervalos WHERE fim > inicio
     )
     SELECT a.dev_id,
-      (SELECT max(b.packet_ts) FROM telemetria_bruta b
-       WHERE b.dev_id = a.dev_id AND b.packet_ts <= $4::timestamptz) AS last_packet,
+      (SELECT max(b.packet_ts) FROM reproducao_pacotes b
+       WHERE b.reproducao_id = $5::uuid AND b.sequencia <= $6::bigint
+         AND b.dev_id = a.dev_id AND b.packet_ts <= $4::timestamptz) AS last_packet,
       COALESCE((SELECT sum(EXTRACT(EPOCH FROM (fim - inicio))) FROM funcionamento), 0)::double precision AS operating_seconds,
       COALESCE((SELECT sum(segundos) FROM duracoes), 0)::double precision AS covered_seconds,
       COALESCE((SELECT sum(segundos) FROM duracoes
         WHERE temperatura >= a.conforto_min_c AND temperatura <= a.conforto_max_c), 0)::double precision AS comfortable_seconds
     FROM ambiente a
-  `, [environmentId, start, end, now]);
+  `, [environmentId, start, end, now, snapshot.id, snapshot.sequence]);
 
   const row = result.rows[0];
   if (!row) throw new Error(`Ambiente não encontrado: ${environmentId}`);
@@ -145,9 +153,9 @@ export async function environmentMetrics(
 }
 
 export async function storeMetrics(
-  pool: Pool, storeId: string, start: Date, end: Date, now: Date,
+  pool: Pool, storeId: string, start: Date, end: Date, snapshot: ReplaySnapshot,
 ): Promise<{ environments: EnvironmentMetrics[]; comfort: ComfortSummary }> {
-  validatePeriod(start, end, now);
+  validatePeriod(start, end, snapshot.now);
 
   const store = await pool.query('SELECT id FROM lojas WHERE id = $1', [storeId]);
   if (!store.rowCount) throw new Error(`Loja não encontrada: ${storeId}`);
@@ -156,16 +164,16 @@ export async function storeMetrics(
   const environments: EnvironmentMetrics[] = [];
 
   for (const row of result.rows) {
-    environments.push(await environmentMetrics(pool, row.id, start, end, now));
+    environments.push(await environmentMetrics(pool, row.id, start, end, snapshot));
   }
 
   return { environments, comfort: combineComfort(environments.map((item) => item.comfort)) };
 }
 
 export async function aggregateSeries(
-  pool: Pool, environmentId: string, start: Date, end: Date, now: Date,
+  pool: Pool, environmentId: string, start: Date, end: Date, snapshot: ReplaySnapshot,
 ): Promise<SeriesBucket[]> {
-  validatePeriod(start, end, now);
+  validatePeriod(start, end, snapshot.now);
   const durationMs = end.getTime() - start.getTime();
   const bucket = durationMs <= 24 * 60 * 60 * 1000 ? '5 minutes'
     : durationMs <= 7 * 24 * 60 * 60 * 1000 ? '30 minutes' : '2 hours';
@@ -174,16 +182,22 @@ export async function aggregateSeries(
   if (!exists.rowCount) throw new Error(`Ambiente não encontrado: ${environmentId}`);
 
   const result = await pool.query<{ bucket: Date; average: number; minimum: number; maximum: number; samples: string }>(`
+    WITH versoes AS (
+      SELECT DISTINCT ON (r.ts) r.ts, r.temperatura
+      FROM reproducao_leituras r
+      JOIN dispositivos d ON d.dev_id = r.dev_id
+      WHERE d.ambiente_id = $1 AND r.reproducao_id = $5::uuid
+        AND r.sequencia <= $6::bigint AND r.ts >= $2 AND r.ts < $3
+      ORDER BY r.ts, r.sequencia DESC
+    )
     SELECT time_bucket($4::interval, r.ts) AS bucket,
       avg(r.temperatura)::double precision AS average,
       min(r.temperatura)::double precision AS minimum,
       max(r.temperatura)::double precision AS maximum,
       count(*) AS samples
-    FROM leituras_tratadas r
-    JOIN dispositivos d ON d.dev_id = r.dev_id
-    WHERE d.ambiente_id = $1 AND r.ts >= $2 AND r.ts < $3
+    FROM versoes r
     GROUP BY bucket ORDER BY bucket
-  `, [environmentId, start, end, bucket]);
+  `, [environmentId, start, end, bucket, snapshot.id, snapshot.sequence]);
 
   return result.rows.map((row) => ({
     timestamp: row.bucket.toISOString(),

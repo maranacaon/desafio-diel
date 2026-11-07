@@ -77,7 +77,9 @@ Esta configuração é **somente para desenvolvimento local**: ainda não há li
 | `GET /ambientes/:id` | Cadastro, dispositivo e indicadores de um ambiente. |
 | `GET /ambientes/:id/serie` | Série agregada de um ambiente. |
 
-Todas as consultas de dados aceitam `periodo=dia`, `semana` ou `30dias` (padrão `dia`), ou `inicio` e `fim` em ISO 8601 com fuso explícito, sem combinar com `periodo`. O intervalo personalizado é `[inicio, fim)`, com duração máxima de 30 dias e fim até o relógio de ingestão. O campo `periodo` da resposta contém início, fim e referência; status usa a referência mesmo quando o período é anterior.
+Todas as consultas de dados aceitam `periodo=dia`, `semana` ou `30dias` (padrão `dia`), ou `inicio` e `fim` em ISO 8601 com fuso explícito, sem combinar com `periodo`. O intervalo personalizado é `[inicio, fim)`, com duração máxima de 30 dias e fim até o relógio da reprodução. O campo `periodo` da resposta contém início, fim, referência, ID da `reproducao` e `sequencia` do lote confirmado; status usa a referência mesmo quando o período é anterior.
+
+A rota de série aceita `reproducao` e `sequencia` em conjunto para consultar a mesma fotografia de um detalhe anterior. O frontend envia esses campos junto com o intervalo do detalhe e confere a referência recebida. Sem esses parâmetros, a API seleciona o último lote confirmado da reprodução atual. Uma fotografia identifica o progresso da ingestão, não apenas uma data: o timestamp pode voltar quando chega um pacote atrasado.
 
 `GET /lojas` aceita também:
 
@@ -94,9 +96,9 @@ http://localhost:3000/ambientes/AMB-001?periodo=semana
 http://localhost:3000/ambientes/AMB-001/serie?inicio=2026-02-10T00:00:00Z&fim=2026-02-11T00:00:00Z
 ```
 
-Parâmetros inválidos retornam HTTP 400, ambiente desconhecido retorna 404 e relógio ausente no Redis retorna 503. As séries não incluem pontos para intervalos vazios. O relógio usado vem de `celsius:telemetry:clock` no Redis; o histórico é consultado no PostgreSQL, não no cache. A listagem calcula métricas de todas as lojas candidatas antes de filtrar status e paginar, para manter o resultado correto; essa abordagem ainda precisa de otimização e testes de carga para centenas de lojas.
+Parâmetros inválidos retornam HTTP 400, ambiente desconhecido retorna 404 e fotografia indisponível retorna 503. As séries não incluem pontos para intervalos vazios. O PostgreSQL é a fonte de verdade tanto do progresso quanto do histórico; o Redis não é usado para calcular as métricas. A listagem calcula métricas de todas as lojas candidatas antes de filtrar status e paginar, para manter o resultado correto; essa abordagem ainda precisa de otimização e testes de carga para centenas de lojas.
 
-As limitações de referência histórica descritas em **Indicadores e agregações** também se aplicam à API. Ainda faltam a contagem de ambientes atualmente fora da faixa, SSE/WebSocket e documentação OpenAPI.
+Ainda faltam a contagem de ambientes atualmente fora da faixa, SSE/WebSocket e documentação OpenAPI.
 
 ## Ingestão de telemetria
 
@@ -106,9 +108,11 @@ O timestamp local do pacote corresponde à última amostra e é convertido para 
 
 Cada valor da lista é associado ao seu instante: a última amostra usa o timestamp do pacote e as anteriores são calculadas retrocedendo pelo `samplingTime`. As leituras `-127` e `85 °C` são excluídas da série tratada, mas permanecem no pacote bruto; não há interpolação de lacunas. Para o mesmo dispositivo e instante, prevalece a última **leitura válida** na ordem do arquivo, inclusive quando chega em um pacote atrasado. A gravação bruta e a tratada de cada lote ocorre na mesma transação.
 
-Para preencher a série após atualizar uma instalação existente, execute novamente `npm run db:migrate` e `npm run telemetry:ingest`. A precedência das leituras usa o número da linha: a reexecução idempotente pressupõe o **mesmo arquivo, na mesma ordem**. Arquivos diferentes ou reordenados ainda não têm identificador de origem nem suporte a reprocessamento seguro.
+Após atualizar uma instalação existente, execute `npm run db:migrate` e `npm run telemetry:ingest`. A migration é aditiva, mas os dados antigos não contêm todas as versões necessárias para reconstruir a ordem de chegada: a API responde 503 até o primeiro lote da nova ingestão ser confirmado. Cada execução cria uma reprodução identificada separadamente; dentro dela, pacotes repetidos também são registrados e a maior sequência de leitura válida prevalece. Dados, versões e progresso do lote são confirmados na mesma transação. Após erro ou interrupção, o último lote confirmado continua consultável; reiniciar o comando cria uma nova reprodução, inicialmente indisponível até confirmar seu primeiro lote.
 
-Após cada lote persistido, o Redis recebe a última amostra de cada dispositivo na chave `celsius:telemetry:device:<dev_id>`; timestamps mais antigos não substituem o estado mais recente. Em caso de empate, prevalece a última ocorrência no arquivo. `celsius:telemetry:clock` guarda o timestamp do último pacote processado, inclusive se estiver atrasado. Caso o Redis falhe após a gravação no PostgreSQL, o comando falha: execute-o novamente com o mesmo arquivo para reconstruir o cache sem duplicar os dados. Ao repetir o arquivo, o relógio avança novamente desde o início enquanto os estados dos dispositivos não retrocedem. O cache ainda não calcula status ou descarta leituras espúrias.
+As tabelas legadas de pacotes brutos e leituras consolidadas continuam preservadas; sua precedência entre execuções pressupõe o mesmo arquivo na mesma ordem e não é usada pela API. As novas tabelas guardam todas as versões por reprodução, inclusive duplicatas, e **crescem a cada execução**; não há política automática de retenção. Planeje espaço em disco antes de repetir arquivos grandes.
+
+Após cada lote persistido, o Redis recebe a última amostra por dispositivo em `celsius:telemetry:device:<dev_id>`; timestamps mais antigos não substituem o estado mais recente dentro da mesma reprodução, e em caso de empate prevalece a última ocorrência. Cada estado inclui `replayId`; `celsius:telemetry:replay`, `:sequence` e `:clock` identificam o lote atualizado no cache. Dispositivos ainda não encontrados na nova reprodução podem manter chaves antigas: consumidores futuros devem conferir o ID e o progresso no PostgreSQL. Se o Redis falhar após o commit, a ingestão falha, mas a fotografia confirmada no PostgreSQL permanece válida e o cache pode estar desatualizado. Reexecute a ingestão para reconstruí-lo. O cache ainda não calcula status ou descarta leituras espúrias.
 
 Esta etapa reproduz o arquivo diretamente; MQTT e transmissão em tempo real ainda não foram implementados.
 
@@ -123,21 +127,21 @@ O teste de integração precisa de PostgreSQL e Redis ativos e cria um schema e 
 
 ## Indicadores e agregações
 
-Os cálculos em [`metrics.ts`](./apps/backend/src/metrics/metrics.ts) usam o horário de referência informado pelo chamador. Para uma ingestão já concluída, use como referência o horário do último pacote processado, conforme o desafio. Para experimentar com os dados fornecidos:
+Os cálculos em [`metrics.ts`](./apps/backend/src/metrics/metrics.ts) usam uma fotografia formada por reprodução, sequência confirmada e horário do último pacote do lote. Para experimentar com a ingestão concluída dos dados fornecidos:
 
 ```bash
 npm run metrics -- ambiente AMB-001 2026-02-10T02:59:56Z 2026-02-11T02:59:56Z 2026-02-11T02:59:56Z
 npm run metrics -- loja LOJA-RJ-001 2026-02-10T02:59:56Z 2026-02-11T02:59:56Z 2026-02-11T02:59:56Z
 ```
 
-Os argumentos são tipo, identificador, início, fim e referência, todos os horários em ISO 8601 com fuso explícito. O período é `[início, fim)` e o fim não pode superar a referência. A consulta de ambiente retorna também uma série agregada em JSON; a de loja consolida os ambientes cadastrados.
+Os argumentos são tipo, identificador, início, fim e referência, todos os horários em ISO 8601 com fuso explícito. A referência informada deve coincidir com a do último lote da reprodução atual. O período é `[início, fim)` e o fim não pode superar a referência. A consulta de ambiente retorna também uma série agregada em JSON; a de loja consolida os ambientes cadastrados.
 
 - **Status:** `sem_dados` se não há pacote até a referência; `online` se o último pacote tem até 15 minutos de idade, inclusive; caso contrário, `offline`. O status do ambiente é o do seu dispositivo. A regra usa o horário de envio do pacote bruto, não se a última temperatura é válida.
 - **Conforto:** a faixa mínima e máxima é inclusiva. Cada leitura tratada representa até 60 segundos, ou até a próxima leitura, o que vier primeiro. Apenas as interseções com o horário de funcionamento do ambiente, no fuso da loja, contam. Tempos sem leitura são lacunas: conforto é tempo na faixa dividido pelo tempo coberto, e cobertura é tempo coberto dividido pelo tempo de funcionamento. Sem denominador, o percentual é `null`.
 - **Loja:** somamos tempos confortáveis e cobertos de todos os ambientes antes de dividir. A cobertura considera a soma do tempo de funcionamento dos ambientes.
 - **Série:** médias, mínimos, máximos e contagem em intervalos UTC de 5 minutos para até um dia, 30 minutos para até uma semana e 2 horas para períodos maiores. Não são criados pontos vazios: consumidores devem identificar intervalos ausentes para exibir lacunas.
 
-**Limitação:** a consulta usa o estado atual do PostgreSQL, não uma fotografia do que já havia chegado em uma reprodução histórica. Durante reingestão, ou ao consultar uma referência anterior à ingestão completa, pacotes recebidos depois da referência e correções de amostras podem influenciar os resultados. Não use esses indicadores como tempo real até implementar controle de progresso e estado histórico por reprodução. A consolidação por loja consulta os ambientes individualmente e ainda não foi testada para centenas de lojas.
+As consultas incluem somente pacotes e versões até a sequência da fotografia selecionada; um período anterior continua refletindo o que já era conhecido nessa fotografia, não o estado conhecido naquela data. O progresso é publicado por lote, não por linha individual. O cadastro não é versionado: alterações de loja, dispositivo, horários ou limites também afetam consultas de fotografias antigas. A consolidação por loja consulta os ambientes individualmente e ainda não foi testada para centenas de lojas.
 
 ## Modelagem de dados
 
@@ -148,6 +152,7 @@ Migrations SQL versionadas em [`apps/backend/src/database/migrations`](./apps/ba
   - Sem chave estrangeira para `dispositivos`: os dados trazem pacotes de um dispositivo não cadastrado (`IOT099`, 481 pacotes) que não podem ser perdidos nem bloquear a ingestão.
   - Chave primária `(dev_id, packet_ts, payload_hash)`: a reingestão é idempotente. Os dados trazem 1.099 pares `(dev_id, timestamp)` repetidos; pacotes idênticos são descartados, e pacotes com mesmo timestamp e conteúdo diferente são preservados para análise.
 - **Série tratada** (`leituras_tratadas`): uma amostra válida por dispositivo e instante, com a sequência de origem para desempate e reprocessamento idempotente do mesmo arquivo.
+- **Reprodução** (`reproducoes`, `reproducao_atual`, `reproducao_lotes`, `reproducao_pacotes`, `reproducao_leituras`): histórico por execução e sequência, inclusive versões substituídas e pacotes repetidos. As tabelas são relacionais, sem compressão ou retenção automática; não foram dimensionadas para produção.
 - **Temperatura externa** (`temperatura_externa`): histórico horário por cidade (Open-Meteo).
 - **Redis**: cache da última leitura bruta de cada dispositivo; o cálculo de status e sua utilização pela visão da rede ainda serão implementados.
 

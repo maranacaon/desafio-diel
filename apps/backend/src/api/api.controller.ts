@@ -92,8 +92,23 @@ export class ApiController {
 
   @Get('ambientes/:id/serie')
   series(@Param('id') id: string, @Query() query: QueryValues, @Req() req: AuthRequest) {
-    params(query, ['periodo', 'inicio', 'fim']);
+    params(query, ['periodo', 'inicio', 'fim', 'reproducao', 'sequencia']);
     const periodo = period(query);
-    return this.service.series(id, periodo, req.user);
+    const idReproducao = text(query.reproducao, 'reproducao');
+    const sequencia = text(query.sequencia, 'sequencia');
+
+    if ((idReproducao === undefined) !== (sequencia === undefined) ||
+        (idReproducao !== undefined && !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(idReproducao)) ||
+        (sequencia !== undefined && (!/^[1-9]\d{0,18}$/.test(sequencia) ||
+          BigInt(sequencia) > 9223372036854775807n))) {
+      throw new BadRequestException('Informe reproducao e sequencia válidas em conjunto.');
+    }
+
+    return this.service.series(
+      id,
+      periodo,
+      req.user,
+      idReproducao !== undefined && sequencia !== undefined ? { id: idReproducao, sequence: sequencia } : undefined,
+    );
   }
 }

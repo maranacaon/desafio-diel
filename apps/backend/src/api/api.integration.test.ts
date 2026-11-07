@@ -58,6 +58,16 @@ test('API filtra e pagina lojas, serve ambientes e valida solicitações', async
       INSERT INTO leituras_tratadas VALUES ('D1','2026-01-12T12:00:00Z',23), ('D2','2026-01-12T12:00:00Z',28);
       INSERT INTO usuario_lojas VALUES ('U3','L1');
     `);
+
+    await pool.query(readFileSync(join(__dirname, '../database/migrations/007_reproducao.sql'), 'utf8'));
+    const replayId = randomUUID();
+
+    await pool.query('INSERT INTO reproducoes (id) VALUES ($1)', [replayId]);
+    await pool.query('INSERT INTO reproducao_atual (reproducao_id) VALUES ($1)', [replayId]);
+    await pool.query("INSERT INTO reproducao_lotes VALUES ($1, 2, '2026-01-12T13:00:00Z')", [replayId]);
+    await pool.query('INSERT INTO reproducao_pacotes SELECT $1, row_number() OVER (), dev_id, packet_ts FROM telemetria_bruta', [replayId]);
+    await pool.query('INSERT INTO reproducao_leituras SELECT $1, dev_id, ts, 1, temperatura FROM leituras_tratadas', [replayId]);
+
     const password = 'senha-de-teste-unica';
     const hash = await hashPassword(password);
     await pool.query(`INSERT INTO usuarios VALUES
@@ -140,6 +150,28 @@ test('API filtra e pagina lojas, serve ambientes e valida solicitações', async
       assert.equal(series.status, 200);
       assert.equal(series.body.intervalo_minutos, 30);
       assert.equal(series.body.dados[0].average, 23);
+      assert.equal(detail.body.periodo.reproducao, replayId);
+      assert.equal(detail.body.periodo.sequencia, '2');
+
+      await pool.query("INSERT INTO reproducao_leituras VALUES ($1, 'D1', '2026-01-12T12:00:00Z', 3, 29)", [replayId]);
+      await pool.query("INSERT INTO reproducao_lotes VALUES ($1, 3, '2026-01-12T13:05:00Z')", [replayId]);
+
+      const pinned = await get(`/ambientes/A1/serie?periodo=dia&reproducao=${replayId}&sequencia=2`);
+
+      assert.equal(pinned.status, 200);
+      assert.equal(pinned.body.periodo.referencia, detail.body.periodo.referencia);
+      assert.equal(pinned.body.dados[0].average, 23);
+
+      const current = await get('/ambientes/A1/serie?periodo=dia');
+
+      assert.equal(current.body.dados[0].average, 29);
+      assert.equal((await get(`/ambientes/A1/serie?reproducao=${replayId}`)).status, 400);
+      assert.equal((await get(`/ambientes/A1/serie?reproducao=${replayId}&sequencia=9223372036854775808`)).status, 400);
+      assert.equal((await get(`/ambientes/A1/serie?reproducao=${replayId}&sequencia=4`)).status, 503);
+
+      await pool.query("DELETE FROM reproducao_lotes WHERE reproducao_id = $1 AND sequencia = 3", [replayId]);
+      await pool.query("DELETE FROM reproducao_leituras WHERE reproducao_id = $1 AND sequencia = 3", [replayId]);
+
       assert.equal((await get('/ambientes/inexistente')).status, 404);
       assert.equal((await get('/ambientes/A1?periodo=mes')).status, 400);
       assert.equal((await get('/ambientes/A3')).body.indicadores.status, 'sem_dados');
@@ -211,7 +243,7 @@ test('API filtra e pagina lojas, serve ambientes e valida solicitações', async
       assert.equal((await fetch(`${base}/auth/logout`, { method: 'POST', headers: { Cookie: sessionCookie, Origin: 'http://localhost:5173' } })).status, 201);
       assert.equal((await fetch(`${base}/lojas`, { headers: { Cookie: sessionCookie } })).status, 401);
 
-      await redis.del(`${prefix}:clock`);
+      await pool.query('DELETE FROM reproducao_atual');
       assert.equal((await fetch(`${base}/lojas`, { headers: { Cookie: managerCookie } })).status, 503);
     } finally {
       await redis.del(`${prefix}:clock`);

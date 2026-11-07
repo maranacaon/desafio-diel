@@ -6,7 +6,8 @@ import type { EnvironmentSeries } from '../environment-api';
 const series: EnvironmentSeries = {
   dados: [{ timestamp: '2026-01-01T01:00:00Z', average: 23, minimum: 22, maximum: 24, samples: 2 }],
   intervalo_minutos: 5,
-  periodo: { inicio: '2026-01-01T00:00:00Z', fim: '2026-01-02T00:00:00Z', referencia: '2026-01-02T00:00:00Z' },
+  periodo: { inicio: '2026-01-01T00:00:00Z', fim: '2026-01-02T00:00:00Z', referencia: '2026-01-02T00:00:00Z',
+    reproducao: '00000000-0000-4000-8000-000000000001', sequencia: '1' },
 };
 
 describe('gráfico de temperatura', () => {
