@@ -73,6 +73,11 @@ export class ApiService {
       ORDER BY l.id
     `, [options.cliente ?? null, options.busca ?? null, user.perfil, user.cliente_id, user.id]);
 
+    const environmentNames = await this.pool.query<{ id: string; nome: string }>(
+      'SELECT id, nome FROM ambientes WHERE loja_id = ANY($1::text[])',
+      [rows.rows.map((row) => row.id)],
+    );
+    const namesById = new Map(environmentNames.rows.map((environment) => [environment.id, environment.nome]));
     const stores = [];
 
     for (const row of rows.rows) {
@@ -83,7 +88,16 @@ export class ApiService {
       else if (statuses.every((item) => item === 'online')) status = 'online';
       else if (statuses.some((item) => item === 'offline')) status = 'offline';
 
-      stores.push({ ...row, status, conforto: metrics.comfort, ambientes: metrics.environments });
+      stores.push({
+        ...row,
+        status,
+        conforto: metrics.comfort,
+        ambientes: metrics.environments.map((environment) => {
+          const nome = namesById.get(environment.environmentId);
+          if (nome === undefined) throw new Error(`Nome do ambiente indisponível: ${environment.environmentId}`);
+          return { ...environment, nome };
+        }),
+      });
     }
 
     const filtered = stores.filter((store) => options.status === 'todos' || store.status === options.status);

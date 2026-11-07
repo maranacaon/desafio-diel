@@ -3,9 +3,15 @@ import { Button } from './components/ui/button';
 import { LoginPage } from './features/auth/login-page';
 import { useAuth } from './features/auth/use-auth';
 import { StoresPage } from './features/stores/stores-page';
+import { EnvironmentPage } from './features/environments/environment-page';
 
 export function App() {
   const { session, busy, actionError, signIn, signOut, retry, expireSession } = useAuth();
+  const [environmentId, setEnvironmentId] = useState<string | null>(null);
+  const handleSessionExpired = useCallback(() => {
+    setEnvironmentId(null);
+    expireSession();
+  }, [expireSession]);
 
   if (session.status === 'loading') {
     return <main className="flex min-h-screen items-center justify-center" role="status">Verificando sessão...</main>;
@@ -30,12 +36,19 @@ export function App() {
     <AppShell>
       <div className="mb-6 flex flex-wrap items-center justify-between gap-4">
         <p className="text-sm text-muted">Olá, {session.user.nome}</p>
-        <Button type="button" onClick={() => void signOut()} disabled={busy}>
+        <Button type="button" onClick={() => { setEnvironmentId(null); void signOut(); }} disabled={busy}>
           {busy ? 'Saindo...' : 'Sair'}
         </Button>
       </div>
       {actionError && <p role="alert" className="mb-4 text-sm text-red-700">{actionError}</p>}
-      <StoresPage onSessionExpired={expireSession} />
+      <div hidden={environmentId !== null}>
+        <StoresPage onSessionExpired={handleSessionExpired} onSelectEnvironment={setEnvironmentId} />
+      </div>
+      {environmentId !== null && (
+        <EnvironmentPage key={environmentId} id={environmentId} onBack={() => setEnvironmentId(null)}
+          onSessionExpired={handleSessionExpired} />
+      )}
     </AppShell>
   );
 }
+import { useCallback, useState } from 'react';

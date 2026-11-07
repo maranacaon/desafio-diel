@@ -49,4 +49,11 @@
   body {
     @apply m-0 min-w-80 bg-surface font-sans text-ink antialiased;
   }
+
+  button:not(:disabled),
+  select:not(:disabled),
+  summary,
+  a[href] {
+    cursor: pointer;
+  }
 }
