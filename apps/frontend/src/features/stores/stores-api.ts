@@ -1,0 +1,102 @@
+import { request, AuthApiError } from '../auth/auth-api';
+
+export type StoreStatus = 'online' | 'offline' | 'sem_dados' | 'parcial';
+export type Period = 'dia' | 'semana' | '30dias';
+export type Sort = 'nome' | 'cidade' | 'conforto';
+
+export interface Store {
+  id: string;
+  nome: string;
+  cidade: string;
+  uf: string;
+  cliente_nome: string;
+  status: StoreStatus;
+  conforto: { percentage: number | null; coveragePercentage: number | null };
+  ambientes: { environmentId: string; status: 'online' | 'offline' | 'sem_dados' }[];
+}
+
+export interface StoresResponse {
+  dados: Store[];
+  paginacao: { pagina: number; limite: number; total: number; paginas: number };
+  periodo: { inicio: string; fim: string; referencia: string };
+}
+
+export interface StoreFilters {
+  busca: string;
+  status: StoreStatus | 'todos';
+  periodo: Period;
+  ordenar: Sort;
+  ordem: 'asc' | 'desc';
+  pagina: number;
+}
+
+function record(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function percentage(value: unknown): boolean {
+  return value === null || (typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 100);
+}
+
+function isStore(value: unknown): value is Store {
+  if (!record(value) || !record(value.conforto) || !Array.isArray(value.ambientes)) return false;
+
+  return typeof value.id === 'string' && typeof value.nome === 'string' &&
+    typeof value.cidade === 'string' && typeof value.uf === 'string' &&
+    typeof value.cliente_nome === 'string' &&
+    (value.status === 'online' || value.status === 'offline' || value.status === 'sem_dados' || value.status === 'parcial') &&
+    percentage(value.conforto.percentage) && percentage(value.conforto.coveragePercentage) &&
+    value.ambientes.every((item: unknown) => record(item) && typeof item.environmentId === 'string' &&
+      (item.status === 'online' || item.status === 'offline' || item.status === 'sem_dados'));
+}
+
+function isResponse(value: unknown): value is StoresResponse {
+  if (!record(value) || !Array.isArray(value.dados) || !record(value.paginacao) || !record(value.periodo)) return false;
+
+  const { pagina, limite, total, paginas } = value.paginacao;
+  const { inicio, fim, referencia } = value.periodo;
+
+  return value.dados.every(isStore) &&
+    typeof pagina === 'number' && Number.isInteger(pagina) && pagina >= 1 &&
+    typeof limite === 'number' && Number.isInteger(limite) && limite >= 1 &&
+    typeof total === 'number' && Number.isInteger(total) && total >= 0 &&
+    typeof paginas === 'number' && Number.isInteger(paginas) && paginas >= 0 &&
+    [inicio, fim, referencia].every((date) => typeof date === 'string' && Number.isFinite(Date.parse(date)));
+}
+
+export async function getStores(filters: StoreFilters, signal?: AbortSignal): Promise<StoresResponse> {
+  const params = new URLSearchParams({
+    status: filters.status,
+    periodo: filters.periodo,
+    ordenar: filters.ordenar,
+    ordem: filters.ordem,
+    pagina: String(filters.pagina),
+    limite: '20',
+  });
+
+  if (filters.busca) params.set('busca', filters.busca);
+
+  let response: Response;
+
+  try {
+    response = await request(`/lojas?${params}`, { signal });
+  } catch (error) {
+    if (error instanceof AuthApiError && error.status === 503) {
+      throw new AuthApiError('Dados indisponíveis. Verifique a ingestão de telemetria e tente novamente.', 503);
+    }
+
+    throw error;
+  }
+
+  let body: unknown;
+
+  try {
+    body = await response.json();
+  } catch {
+    throw new AuthApiError('A API retornou uma resposta inválida.');
+  }
+
+  if (!isResponse(body)) throw new AuthApiError('A API retornou uma resposta inválida.');
+
+  return body;
+}

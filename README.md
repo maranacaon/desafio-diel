@@ -48,7 +48,7 @@ O frontend fica em `http://localhost:5173` e o health check em `http://localhost
 
 ## Frontend
 
-O frontend usa Tailwind CSS compilado pelo Vite e tokens de identidade em `apps/frontend/src/styles.css`. Os logos fornecidos ficam em `apps/frontend/src/assets`; o layout e componentes visuais reutilizáveis ficam em `components/layout` e `components/ui`. O login consulta a API, recupera a sessão ao abrir a aplicação e permite sair; a área autenticada ainda é uma fundação visual, sem dados reais. Componentes shadcn/ui, tema escuro e as telas de rede e detalhe serão adicionados conforme a necessidade.
+O frontend usa Tailwind CSS compilado pelo Vite e tokens de identidade em `apps/frontend/src/styles.css`. Os logos fornecidos ficam em `apps/frontend/src/assets`; o layout e componentes visuais reutilizáveis ficam em `components/layout` e `components/ui`. O login consulta a API, recupera a sessão ao abrir a aplicação e permite sair. A visão geral consulta as lojas acessíveis ao usuário, com busca, filtros, ordenação e paginação pela API; o conforto e a cobertura exibidos correspondem ao período selecionado. Status e período usam o relógio histórico da ingestão, não dados ao vivo. Em caso de sessão expirada, a interface retorna ao login. A tela de detalhe, virtualização, tempo real, componentes shadcn/ui e tema escuro ainda não foram implementados.
 
 Por padrão o frontend acessa a API em `http://localhost:3000`. Para outra URL, defina `VITE_API_BASE_URL` no ambiente do processo Vite antes de iniciá-lo. Use o mesmo hostname no frontend e na API para o cookie `SameSite=Strict`, e configure `FRONTEND_ORIGIN` com a origem exata do frontend. A recuperação de senha pela interface e uma política de privacidade não estão implementadas.
 
