@@ -1,6 +1,8 @@
-import { BadRequestException, Controller, Get, Param, Query, Req, UseGuards } from '@nestjs/common';
+import { BadRequestException, Controller, Get, Param, Query, Req, Sse, UseGuards } from '@nestjs/common';
 import { ApiService, PeriodRequest } from './api.service';
 import { AuthGuard, AuthRequest } from '../auth/auth.guard';
+import { sessionToken } from '../auth/auth.service';
+import { ReplayStream } from './replay-stream';
 
 type QueryValues = Record<string, unknown>;
 
@@ -66,7 +68,12 @@ function period(query: QueryValues): PeriodRequest {
 @Controller()
 @UseGuards(AuthGuard)
 export class ApiController {
-  constructor(private readonly service: ApiService) {}
+  constructor(private readonly service: ApiService, private readonly stream: ReplayStream) {}
+
+  @Sse('reproducao/eventos')
+  events(@Req() req: AuthRequest) {
+    return this.stream.watch(sessionToken(req.headers.cookie));
+  }
 
   @Get('lojas')
   list(@Query() query: QueryValues, @Req() req: AuthRequest) {

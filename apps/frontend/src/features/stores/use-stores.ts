@@ -1,22 +1,17 @@
-import { useEffect, useState } from 'react';
-import { AuthApiError } from '../auth/auth-api';
+import { useCallback, useEffect, useState } from 'react';
+import { useRefreshableRequest } from '../../hooks/use-refreshable-request';
 import { getStores } from './stores-api';
-import type { StoreFilters, StoresResponse } from './stores-api';
-
-type StoreState =
-  | { status: 'loading' }
-  | { status: 'error'; message: string }
-  | { status: 'ready'; data: StoresResponse };
+import type { StoreFilters } from './stores-api';
 
 const initialFilters: StoreFilters = {
   busca: '', status: 'todos', periodo: 'dia', ordenar: 'nome', ordem: 'asc', pagina: 1,
 };
 
-export function useStores(onSessionExpired: () => void) {
+export function useStores(onSessionExpired: () => void, revision: number) {
   const [filters, setFilters] = useState(initialFilters);
   const [search, setSearch] = useState('');
-  const [state, setState] = useState<StoreState>({ status: 'loading' });
-  const [attempt, setAttempt] = useState(0);
+  const load = useCallback((signal: AbortSignal) => getStores(filters, signal), [filters]);
+  const { state, retry } = useRefreshableRequest(load, revision, onSessionExpired, 'Não foi possível carregar as lojas.');
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -27,32 +22,10 @@ export function useStores(onSessionExpired: () => void) {
   }, [search]);
 
   useEffect(() => {
-    const controller = new AbortController();
-    setState({ status: 'loading' });
-
-    getStores(filters, controller.signal).then((data) => {
-      if (controller.signal.aborted) return;
-
-      if (data.paginacao.paginas > 0 && filters.pagina > data.paginacao.paginas) {
-        setFilters((current) => ({ ...current, pagina: data.paginacao.paginas }));
-      } else {
-        setState({ status: 'ready', data });
-      }
-    }).catch((error: unknown) => {
-      if (controller.signal.aborted) return;
-
-      if (error instanceof AuthApiError && error.status === 401) {
-        onSessionExpired();
-      } else {
-        setState({
-          status: 'error',
-          message: error instanceof AuthApiError ? error.message : 'Não foi possível carregar as lojas.',
-        });
-      }
-    });
-
-    return () => controller.abort();
-  }, [filters, attempt, onSessionExpired]);
+    if (state.status === 'ready' && state.data.paginacao.paginas > 0 && filters.pagina > state.data.paginacao.paginas) {
+      setFilters((current) => ({ ...current, pagina: state.data.paginacao.paginas }));
+    }
+  }, [state, filters.pagina]);
 
   function updateFilters(update: Partial<Omit<StoreFilters, 'busca' | 'pagina'>>) {
     setFilters((current) => ({ ...current, ...update, pagina: 1 }));
@@ -62,5 +35,5 @@ export function useStores(onSessionExpired: () => void) {
     setFilters((current) => ({ ...current, pagina }));
   }
 
-  return { filters, search, setSearch, state, updateFilters, setPage, retry: () => setAttempt((value) => value + 1) };
+  return { filters, search, setSearch, state, updateFilters, setPage, retry };
 }

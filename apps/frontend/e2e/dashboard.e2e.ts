@@ -122,3 +122,55 @@ test('faz login, filtra lojas e navega pelo histórico do ambiente', async ({ pa
   await expect(page.getByText('Sua sessão expirou. Entre novamente para continuar.')).toBeVisible();
   await expect(page).toHaveTitle('Entrar em Celsius 360');
 });
+
+test('atualiza lojas e detalhe ao confirmar novos lotes da reprodução', async ({ page }) => {
+  test.setTimeout(45000);
+  const advance = async () => {
+    if (!server) throw new Error('Servidor E2E indisponível.');
+    const child = server;
+    await new Promise<void>((resolveAdvance, reject) => {
+      const timer = setTimeout(() => {
+        child.off('message', onMessage);
+        reject(new Error('O lote E2E não foi confirmado a tempo.'));
+      }, 10000);
+      const onMessage = (message: unknown) => {
+        clearTimeout(timer);
+        child.off('message', onMessage);
+        if (message === 'advanced') resolveAdvance();
+        else reject(new Error('Falha ao confirmar o lote E2E.'));
+      };
+      child.on('message', onMessage);
+      child.send('advance');
+    });
+  };
+
+  await page.goto('/');
+  await page.getByLabel('E-mail').fill('gestor@example.test');
+  await page.getByLabel('Senha').fill('senha-e2e-exemplo');
+  await page.getByRole('button', { name: 'Login' }).click();
+  await expect(page.getByText('Atualizações da reprodução conectadas')).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Loja Exemplo' })).toBeVisible();
+  const reference = page.getByText('Referência histórica:');
+  const previousReference = await reference.textContent();
+  await advance();
+  await expect(reference).not.toHaveText(previousReference ?? '', { timeout: 15000 });
+
+  await page.getByRole('button', { name: 'Sala Principal' }).click();
+  await expect(page.getByRole('heading', { name: 'Sala Principal' })).toBeVisible();
+  await page.getByText('Ver leituras em tabela').click();
+  const table = page.getByRole('table', { name: 'Temperaturas agregadas por intervalo' });
+  await expect(table.getByRole('cell', { name: '26 °C' })).toHaveCount(3);
+  await advance();
+  await expect(table.getByRole('cell', { name: '27 °C' })).toHaveCount(3, { timeout: 15000 });
+  await expect(page.getByText('Ver leituras em tabela')).toBeVisible();
+
+  await page.context().setOffline(true);
+  try {
+    await expect(page.getByText('Atualizações indisponíveis. Tentando reconectar...')).toBeVisible({ timeout: 10000 });
+    await advance();
+  } finally {
+    await page.context().setOffline(false);
+  }
+  await expect(page.getByText('Atualizações da reprodução conectadas')).toBeVisible({ timeout: 15000 });
+  await expect(table.getByRole('cell', { name: '28 °C' })).toHaveCount(3, { timeout: 15000 });
+});

@@ -4,6 +4,7 @@ import { LoginPage } from './features/auth/login-page';
 import { useAuth } from './features/auth/use-auth';
 import { StoresPage } from './features/stores/stores-page';
 import { EnvironmentPage } from './features/environments/environment-page';
+import { useReplayStream } from './hooks/use-replay-stream';
 
 export function App() {
   const { session, busy, actionError, signIn, signOut, retry, expireSession } = useAuth();
@@ -18,6 +19,7 @@ export function App() {
     setEnvironmentId(null);
     expireSession();
   }, [expireSession]);
+  const stream = useReplayStream(session.status === 'authenticated', handleSessionExpired);
 
   if (session.status === 'loading') {
     return <main className="flex min-h-screen items-center justify-center" role="status">Verificando sessão...</main>;
@@ -47,12 +49,17 @@ export function App() {
         </Button>
       </div>
       {actionError && <p role="alert" className="mb-4 text-sm text-red-700">{actionError}</p>}
+      <p role="status" className="mb-4 text-sm text-muted">
+        {stream.status === 'connected' ? 'Atualizações da reprodução conectadas' :
+          stream.status === 'connecting' ? 'Conectando atualizações da reprodução...' :
+            'Atualizações indisponíveis. Tentando reconectar...'}
+      </p>
       <div hidden={environmentId !== null}>
-        <StoresPage onSessionExpired={handleSessionExpired} onSelectEnvironment={setEnvironmentId} />
+        <StoresPage onSessionExpired={handleSessionExpired} onSelectEnvironment={setEnvironmentId} revision={stream.revision} />
       </div>
       {environmentId !== null && (
         <EnvironmentPage key={environmentId} id={environmentId} onBack={() => setEnvironmentId(null)}
-          onSessionExpired={handleSessionExpired} />
+          onSessionExpired={handleSessionExpired} revision={stream.revision} />
       )}
     </AppShell>
   );

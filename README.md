@@ -12,7 +12,8 @@ O projeto conta atualmente com:
 - endpoint inicial `GET /health`;
 - fundação visual do frontend com Tailwind CSS, componentes reutilizáveis e identidade Celsius 360;
 - modelagem do cadastro e ingestão de telemetria a partir do arquivo JSONL;
-- cálculos de status, conforto e agregação disponíveis pelo terminal e por API REST.
+- cálculos de status, conforto e agregação disponíveis pelo terminal e por API REST;
+- atualização do dashboard durante a reprodução, com notificações SSE autenticadas.
 
 ## Como executar
 
@@ -48,7 +49,7 @@ O frontend fica em `http://localhost:5173` e o health check em `http://localhost
 
 ## Frontend
 
-O frontend usa Tailwind CSS compilado pelo Vite e tokens de identidade em `apps/frontend/src/styles.css`. Os logos fornecidos ficam em `apps/frontend/src/assets`; o layout e componentes visuais reutilizáveis ficam em `components/layout` e `components/ui`. O login consulta a API, recupera a sessão ao abrir a aplicação e permite sair. A visão geral consulta as lojas acessíveis ao usuário, com busca, filtros, ordenação e paginação pela API; o conforto e a cobertura exibidos correspondem ao período selecionado. Cada cartão permite abrir o detalhe do ambiente, com gráfico Recharts, faixa de conforto e tabela de leituras agregadas no fuso da loja. Intervalos sem leituras aparecem como lacunas. Status e período usam o relógio histórico da ingestão, não dados ao vivo. Em caso de sessão expirada, a interface retorna ao login. Virtualização, tempo real, componentes shadcn/ui e tema escuro ainda não foram implementados.
+O frontend usa Tailwind CSS compilado pelo Vite e tokens de identidade em `apps/frontend/src/styles.css`. Os logos fornecidos ficam em `apps/frontend/src/assets`; o layout e componentes visuais reutilizáveis ficam em `components/layout` e `components/ui`. O login consulta a API, recupera a sessão ao abrir a aplicação e permite sair. A visão geral consulta as lojas acessíveis ao usuário, com busca, filtros, ordenação e paginação pela API; o conforto e a cobertura exibidos correspondem ao período selecionado. Cada cartão permite abrir o detalhe do ambiente, com gráfico Recharts, faixa de conforto e tabela de leituras agregadas no fuso da loja. Intervalos sem leituras aparecem como lacunas. A interface acompanha o avanço da reprodução, mas status e período usam seu relógio histórico, não dados de sensores ao vivo. Em caso de sessão expirada, a interface retorna ao login. Virtualização, componentes shadcn/ui e tema escuro ainda não foram implementados.
 
 Por padrão o frontend acessa a API em `http://localhost:3000`. Para outra URL, defina `VITE_API_BASE_URL` no ambiente do processo Vite antes de iniciá-lo. Use o mesmo hostname no frontend e na API para o cookie `SameSite=Strict`, e configure `FRONTEND_ORIGIN` com a origem exata do frontend. A recuperação de senha pela interface e uma política de privacidade não estão implementadas.
 
@@ -58,7 +59,7 @@ Execute os testes unitários do frontend com `npm run test --workspace=@celsius/
 
 ### Teste de ponta a ponta
 
-O teste E2E usa Playwright e Chromium para verificar login inválido e válido, autorização por perfil, busca, navegação pelo detalhe e tabela histórica, troca de período, persistência da sessão e saída. Ele usa a API NestJS real com dados fictícios em um schema PostgreSQL temporário, sem alterar cadastros ou usuários da aplicação. Ainda não cobre a recepção de alertas, pois essa funcionalidade não foi implementada.
+O teste E2E usa Playwright e Chromium para verificar login inválido e válido, autorização por perfil, busca, navegação pelo detalhe e tabela histórica, troca de período, persistência da sessão, saída e atualizações após novos lotes e reconexão. Ele usa a API NestJS real com dados fictícios em um schema PostgreSQL temporário; os lotes de teste são inseridos nesse schema, sem alterar cadastros ou usuários da aplicação. Ainda não cobre a recepção de alertas, pois essa funcionalidade não foi implementada.
 
 Com o `.env` configurado e o PostgreSQL/TimescaleDB e Redis ativos, execute:
 
@@ -115,7 +116,15 @@ http://localhost:3000/ambientes/AMB-001/serie?inicio=2026-02-10T00:00:00Z&fim=20
 
 Parâmetros inválidos retornam HTTP 400, ambiente desconhecido retorna 404 e fotografia indisponível retorna 503. As séries não incluem pontos para intervalos vazios. O PostgreSQL é a fonte de verdade tanto do progresso quanto do histórico; o Redis não é usado para calcular as métricas. A listagem calcula métricas de todas as lojas candidatas antes de filtrar status e paginar, para manter o resultado correto; essa abordagem ainda precisa de otimização e testes de carga para centenas de lojas.
 
-Ainda faltam a contagem de ambientes atualmente fora da faixa, SSE/WebSocket e documentação OpenAPI.
+Ainda faltam a contagem de ambientes atualmente fora da faixa e documentação OpenAPI.
+
+### Atualizações da reprodução
+
+`GET /reproducao/eventos` é um fluxo SSE que exige o cookie de sessão. A API consulta a fotografia confirmada no PostgreSQL a cada 2 segundos por conexão e envia uma notificação genérica quando ela muda, inclusive no início e após reconexão. O evento não contém dados de lojas ou dispositivos: o frontend busca os dados novamente nas rotas REST, que continuam aplicando as permissões por perfil. A sessão é revalidada em cada consulta; se expirar ou for revogada, o fluxo é encerrado.
+
+O navegador agrupa notificações em intervalos de pelo menos 5 segundos e evita sobrepor requisições da mesma tela, preservando a fotografia exibida enquanto a próxima é carregada. Se a conexão cair, a interface informa a indisponibilidade e tenta reconectar; a notificação inicial após a reconexão recupera o progresso mais recente, sem reproduzir cada evento perdido. Erros de consulta são exibidos e podem ser tentados novamente. O detalhe e sua série continuam vinculados à mesma fotografia.
+
+Para observar as atualizações, configure `INGEST_DELAY_MS` e, se necessário, `INGEST_BATCH_SIZE` no `.env`, inicie frontend e backend e execute `npm run telemetry:ingest`. As atualizações representam a reprodução histórica de um arquivo, não uma conexão com sensores. A implementação consulta o banco por conexão e as notificações indicam que houve progresso global, sem identificar a origem; são necessários testes de carga e uma estratégia de distribuição antes de escalar para muitos usuários ou instâncias.
 
 ## Ingestão de telemetria
 
@@ -149,7 +158,7 @@ A limpeza não acontece durante a ingestão e aguarda as consultas da API e do c
 
 Após cada lote persistido, o Redis recebe a última amostra por dispositivo em `celsius:telemetry:device:<dev_id>`; timestamps mais antigos não substituem o estado mais recente dentro da mesma reprodução, e em caso de empate prevalece a última ocorrência. Cada estado inclui `replayId`; `celsius:telemetry:replay`, `:sequence` e `:clock` identificam o lote atualizado no cache. Dispositivos ainda não encontrados na nova reprodução podem manter chaves antigas: consumidores futuros devem conferir o ID e o progresso no PostgreSQL. Se o Redis falhar após o commit, a ingestão falha, mas a fotografia confirmada no PostgreSQL permanece válida e o cache pode estar desatualizado. Reexecute a ingestão para reconstruí-lo. O cache ainda não calcula status ou descarta leituras espúrias.
 
-Esta etapa reproduz o arquivo diretamente; MQTT e transmissão em tempo real ainda não foram implementados.
+Esta etapa reproduz o arquivo diretamente; MQTT e ingestão de sensores em tempo real ainda não foram implementados. O SSE acompanha o progresso confirmado dessa reprodução.
 
 Para validar a ingestão:
 

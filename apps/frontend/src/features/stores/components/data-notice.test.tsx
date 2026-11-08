@@ -9,6 +9,6 @@ describe('aviso sobre os dados', () => {
     expect(markup).toContain('data-icon="circle-info"');
     expect(markup).toContain('aria-hidden="true"');
     expect(markup).toContain('Conforto considera o tempo com leituras válidas');
-    expect(markup).toContain('Os dados são históricos, não uma transmissão ao vivo.');
+    expect(markup).toContain('Os dados vêm de uma reprodução histórica, não de sensores ao vivo.');
   });
 });

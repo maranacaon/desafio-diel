@@ -100,6 +100,7 @@ test('API filtra e pagina lojas, serve ambientes e valida solicitações', async
       });
 
       assert.equal((await fetch(`${base}/lojas`)).status, 401);
+      assert.equal((await fetch(`${base}/reproducao/eventos`)).status, 401);
       assert.equal((await fetch(`${base}/ambientes/A1/serie`)).status, 401);
       assert.equal((await fetch(`${base}/lojas`, { headers: { Cookie: 'celsius_session=invalid' } })).status, 401);
       const invalidLogin = await login('admin@example.test', 'senha-errada');
@@ -117,6 +118,70 @@ test('API filtra e pagina lojas, serve ambientes e valida solicitações', async
       assert.equal(session.status, 200);
       assert.equal(session.headers.get('cache-control'), 'no-store');
       assert.equal((await session.json()).usuario.id, 'U1');
+
+      const streamLogin = await login('gestor@example.test', password);
+      const streamCookie = streamLogin.headers.get('set-cookie')?.split(';')[0];
+      assert.ok(streamCookie);
+      const abortStream = new AbortController();
+      const timeout = setTimeout(() => abortStream.abort(), 20000);
+      try {
+        const stream = await fetch(`${base}/reproducao/eventos`, {
+          headers: { Cookie: streamCookie }, signal: abortStream.signal,
+        });
+        assert.equal(stream.status, 200);
+        assert.match(stream.headers.get('content-type') ?? '', /text\/event-stream/);
+        assert.ok(stream.body);
+        const reader = stream.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = '';
+        const nextEvent = async (): Promise<string> => {
+          while (true) {
+            const end = buffer.indexOf('\n\n');
+            if (end >= 0) {
+              const event = buffer.slice(0, end);
+              buffer = buffer.slice(end + 2);
+              if (event.includes('event:')) return event;
+            } else {
+              const chunk = await reader.read();
+              if (chunk.done) throw new Error('Fluxo encerrou antes do evento esperado.');
+              buffer += decoder.decode(chunk.value, { stream: true }).replace(/\r\n/g, '\n');
+            }
+          }
+        };
+        assert.match(await nextEvent(), /event: atualizacao/);
+        assert.match(await nextEvent(), /event: heartbeat/);
+        const writer = await pool.connect();
+        try {
+          await writer.query('BEGIN');
+          await writer.query("INSERT INTO reproducao_lotes VALUES ($1, 3, '2026-01-12T13:01:00Z')", [replayId]);
+          assert.match(await nextEvent(), /event: heartbeat/);
+          await writer.query('COMMIT');
+        } catch (error) {
+          await writer.query('ROLLBACK');
+          throw error;
+        } finally {
+          writer.release();
+        }
+        assert.match(await nextEvent(), /event: atualizacao/);
+        const otherReplay = randomUUID();
+        await pool.query('INSERT INTO reproducoes (id) VALUES ($1)', [otherReplay]);
+        await pool.query("INSERT INTO reproducao_lotes VALUES ($1, 3, '2026-01-12T13:01:00Z')", [otherReplay]);
+        await pool.query('UPDATE reproducao_atual SET reproducao_id = $1', [otherReplay]);
+        assert.match(await nextEvent(), /event: atualizacao/);
+        await pool.query('UPDATE reproducao_atual SET reproducao_id = $1', [replayId]);
+        await pool.query('DELETE FROM reproducao_lotes WHERE reproducao_id = $1', [otherReplay]);
+        await pool.query('DELETE FROM reproducoes WHERE id = $1', [otherReplay]);
+        await pool.query('DELETE FROM reproducao_lotes WHERE reproducao_id = $1 AND sequencia = 3', [replayId]);
+        assert.equal((await fetch(`${base}/auth/logout`, {
+          method: 'POST', headers: { Cookie: streamCookie, Origin: 'http://localhost:5173' },
+        })).status, 201);
+        let event = await nextEvent();
+        while (!event.includes('event: sessao-expirada')) event = await nextEvent();
+        assert.equal((await reader.read()).done, true);
+      } finally {
+        clearTimeout(timeout);
+        abortStream.abort();
+      }
 
       const get = async (path: string) => {
         const response = await fetch(`${base}${path}`, { headers: { Cookie: sessionCookie } });
