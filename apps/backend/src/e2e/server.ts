@@ -79,8 +79,38 @@ async function main(): Promise<void> {
     if (!process.send) throw new Error('O servidor E2E deve ser iniciado pelo runner.');
     process.send('ready');
     await new Promise<void>((resolve) => {
-      process.once('message', (message) => {
-        if (message === 'shutdown') resolve();
+      process.on('message', (message) => {
+        if (message === 'shutdown') {
+          resolve();
+        } else if (message === 'advance') {
+          void (async () => {
+            const client = await pool.connect();
+            try {
+              await client.query('BEGIN');
+              const last = await client.query<{ sequence: string }>(
+                'SELECT max(sequencia) AS sequence FROM reproducao_lotes WHERE reproducao_id = $1', [replayId],
+              );
+              const sequence = Number(last.rows[0].sequence) + 1;
+              if (sequence < 3 || sequence > 5) throw new Error('Lote E2E inesperado.');
+              const minute = String((sequence - 2) * 5).padStart(2, '0');
+              const timestamp = `2026-01-12T12:${minute}:00Z`;
+              const reference = `2026-01-12T13:0${sequence - 2}:00Z`;
+              await client.query('INSERT INTO reproducao_pacotes VALUES ($1, $2, $3, $4)', [replayId, sequence, 'D1', timestamp]);
+              await client.query('INSERT INTO reproducao_leituras VALUES ($1, $2, $3, $4, $5)', [replayId, 'D1', timestamp, sequence, sequence + 23]);
+              await client.query('INSERT INTO reproducao_lotes VALUES ($1, $2, $3)', [replayId, sequence, reference]);
+              await client.query('COMMIT');
+              process.send?.('advanced');
+            } catch (error) {
+              await client.query('ROLLBACK');
+              throw error;
+            } finally {
+              client.release();
+            }
+          })().catch((error: unknown) => {
+            console.error('Falha ao avançar reprodução E2E:', error);
+            process.send?.('advance-failed');
+          });
+        }
       });
       process.once('disconnect', resolve);
     });

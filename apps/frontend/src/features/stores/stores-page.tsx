@@ -4,11 +4,12 @@ import { StoreCard } from './components/store-card';
 import { StoreFiltersPanel } from './components/store-filters';
 import { useStores } from './use-stores';
 
-export function StoresPage({ onSessionExpired, onSelectEnvironment }: {
+export function StoresPage({ onSessionExpired, onSelectEnvironment, revision }: {
   onSessionExpired: () => void;
   onSelectEnvironment: (id: string) => void;
+  revision: number;
 }) {
-  const { filters, search, setSearch, state, updateFilters, setPage, retry } = useStores(onSessionExpired);
+  const { filters, search, setSearch, state, updateFilters, setPage, retry } = useStores(onSessionExpired, revision);
 
   return (
     <section aria-labelledby="stores-title">

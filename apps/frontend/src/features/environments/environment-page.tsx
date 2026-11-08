@@ -14,10 +14,10 @@ function percentage(value: number | null) {
   return value === null ? 'Sem dados' : `${value.toLocaleString('pt-BR', { maximumFractionDigits: 1 })}%`;
 }
 
-export function EnvironmentPage({ id, onBack, onSessionExpired }: {
-  id: string; onBack: () => void; onSessionExpired: () => void;
+export function EnvironmentPage({ id, onBack, onSessionExpired, revision }: {
+  id: string; onBack: () => void; onSessionExpired: () => void; revision: number;
 }) {
-  const { period, setPeriod, state, retry } = useEnvironment(id, onSessionExpired);
+  const { period, setPeriod, state, retry } = useEnvironment(id, onSessionExpired, revision);
 
   return (
     <section aria-labelledby="environment-title">
@@ -58,7 +58,7 @@ export function EnvironmentPage({ id, onBack, onSessionExpired }: {
           </div>
 
           <p className="mt-5 text-xs leading-5 text-muted">
-            Dados históricos, não uma transmissão ao vivo. Referência para o status:{' '}
+            Dados da reprodução histórica. Referência para o status:{' '}
             {new Intl.DateTimeFormat('pt-BR', { timeZone: state.data.detail.ambiente.fuso_horario, dateStyle: 'short', timeStyle: 'short' }).format(new Date(state.data.detail.periodo.referencia))}
             {' '}({state.data.detail.ambiente.fuso_horario}).
           </p>

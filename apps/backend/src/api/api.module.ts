@@ -8,6 +8,7 @@ import { DATABASE, REDIS, RedisClient } from './tokens';
 import { AuthController } from '../auth/auth.controller';
 import { AuthGuard } from '../auth/auth.guard';
 import { AuthService } from '../auth/auth.service';
+import { ReplayStream } from './replay-stream';
 
 @Module({
   controllers: [ApiController, AuthController],
@@ -28,6 +29,7 @@ import { AuthService } from '../auth/auth.service';
     ApiService,
     AuthService,
     AuthGuard,
+    ReplayStream,
     {
       provide: 'API_CLEANUP',
       inject: [DATABASE, REDIS],
