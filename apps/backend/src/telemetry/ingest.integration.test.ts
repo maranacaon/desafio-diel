@@ -10,6 +10,8 @@ import { createClient } from 'redis';
 import { ingest } from './ingest';
 import { aggregateSeries, environmentMetrics } from '../metrics/metrics';
 import { replaySnapshot } from './replay';
+import { removeReplays } from './retention';
+import { withReplayRead } from './replay-lock';
 
 test('ingestão é idempotente e não substitui estado por pacote atrasado', async () => {
   const connectionString = process.env.DATABASE_URL;
@@ -42,6 +44,7 @@ test('ingestão é idempotente e não substitui estado por pacote atrasado', asy
       sequencia_origem bigint NOT NULL DEFAULT 0, PRIMARY KEY (dev_id, ts)
     )`);
     await pool.query(readFileSync(join(__dirname, '../database/migrations/007_reproducao.sql'), 'utf8'));
+    await pool.query(readFileSync(join(__dirname, '../database/migrations/008_fontes_reproducao.sql'), 'utf8'));
 
     await redis.connect();
 
@@ -134,6 +137,7 @@ test('reprodução preserva versões e progresso confirmado mesmo em reingestão
     `);
 
     await pool.query(readFileSync(join(__dirname, '../database/migrations/007_reproducao.sql'), 'utf8'));
+    await pool.query(readFileSync(join(__dirname, '../database/migrations/008_fontes_reproducao.sql'), 'utf8'));
     await redis.connect();
 
     const packet = (timestamp: string, value: number) => JSON.stringify({
@@ -151,6 +155,7 @@ test('reprodução preserva versões e progresso confirmado mesmo em reingestão
     try {
       await locker.query("SELECT pg_advisory_lock(hashtext('celsius-telemetry-ingest'))");
       await assert.rejects(ingest(pool, redis, options), /Já existe uma ingestão/);
+      await assert.rejects(removeReplays(pool, [randomUUID()], true), /durante uma ingestão/);
       assert.equal(await replaySnapshot(pool), null);
     } finally {
       await locker.query("SELECT pg_advisory_unlock(hashtext('celsius-telemetry-ingest'))");
@@ -184,6 +189,78 @@ test('reprodução preserva versões e progresso confirmado mesmo em reingestão
     assert.equal((await environmentMetrics(pool, 'A1', new Date('2026-01-12T11:00:00Z'), start, completed)).lastPacketAt,
       '2026-01-12T12:00:00.000Z');
 
+    const beforeReuse = await pool.query<{ packets: string; readings: string }>(`
+      SELECT (SELECT count(*) FROM reproducao_pacotes) AS packets,
+        (SELECT count(*) FROM reproducao_leituras) AS readings
+    `);
+
+    assert.equal(await ingest(pool, redis, { ...options, batchSize: 2 }), 4);
+    const reused = await replaySnapshot(pool);
+    assert.ok(reused);
+    assert.notEqual(reused.id, completed.id);
+    assert.equal(reused.sourceId, completed.id);
+    const reusedFirst = await replaySnapshot(pool, { id: reused.id, sequence: '2' });
+    assert.ok(reusedFirst);
+    assert.equal((await aggregateSeries(pool, 'A1', start, end, reusedFirst))[0].average, 25);
+    const afterReuse = await pool.query<{ packets: string; readings: string }>(`
+      SELECT (SELECT count(*) FROM reproducao_pacotes) AS packets,
+        (SELECT count(*) FROM reproducao_leituras) AS readings
+    `);
+    assert.deepEqual(afterReuse.rows[0], beforeReuse.rows[0]);
+
+    await assert.rejects(removeReplays(pool, [reused.id], false), /atual/);
+    await assert.rejects(removeReplays(pool, [completed.id], false), /usada por outras reproduções/);
+    assert.equal(await ingest(pool, redis, options), 4);
+    const newest = await replaySnapshot(pool);
+    assert.ok(newest);
+    const preview = await removeReplays(pool, [reused.id], false);
+    assert.equal(preview.removido, false);
+    assert.equal(preview.pacotes, '0');
+    assert.ok(await replaySnapshot(pool, { id: reused.id, sequence: '2' }));
+
+    let releaseRead!: () => void;
+    let startedRead!: (pid: number) => void;
+    const readStarted = new Promise<number>((resolve) => { startedRead = resolve; });
+    const allowRead = new Promise<void>((resolve) => { releaseRead = resolve; });
+    const reader = withReplayRead(pool, async (client) => {
+      const backend = await client.query<{ pid: number }>('SELECT pg_backend_pid() AS pid');
+      startedRead(backend.rows[0].pid);
+      await allowRead;
+      assert.ok(await replaySnapshot(client, { id: reused.id, sequence: '2' }));
+    });
+
+    try {
+      const readerPid = await readStarted;
+      const removal = removeReplays(pool, [reused.id], true);
+      let blocked = false;
+      for (let attempt = 0; attempt < 50 && !blocked; attempt++) {
+        const waiting = await pool.query<{ waiting: boolean }>(`
+          SELECT EXISTS (
+            SELECT 1 FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid))
+          ) AS waiting
+        `, [readerPid]);
+        blocked = waiting.rows[0].waiting;
+        if (!blocked) await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+      assert.ok(blocked, 'A remoção deve aguardar a consulta.');
+      releaseRead();
+      await reader;
+      assert.equal((await removal).removido, true);
+    } finally {
+      releaseRead();
+      await reader;
+    }
+
+    assert.equal(await replaySnapshot(pool, { id: reused.id, sequence: '2' }), null);
+    assert.equal((await aggregateSeries(pool, 'A1', start, end, two))[0].average, 25);
+    assert.equal((await replaySnapshot(pool))?.id, newest.id);
+
+    await writeFile(file, [correction, first, first, delayed].join('\n'));
+    assert.equal(await ingest(pool, redis, options), 4);
+    const reordered = await replaySnapshot(pool);
+    assert.ok(reordered);
+    assert.notEqual(reordered.sourceId, completed.id);
+
     await writeFile(file, `${first}\ninvalid JSON`);
     await assert.rejects(ingest(pool, redis, options), /Linha 2/);
 
@@ -210,6 +287,22 @@ test('reprodução preserva versões e progresso confirmado mesmo em reingestão
     assert.equal(failed.rows[0].count, '0');
     assert.equal((await aggregateSeries(pool, 'A1', start, end, partial))[0].average, 20);
 
+    const recoverable = [packet('2026-01-12T13:10:00', 24), packet('2026-01-12T13:11:00', 40)];
+    await writeFile(file, recoverable.join('\n'));
+    await assert.rejects(ingest(pool, redis, options), /test_replay_limit/);
+    const interrupted = await replaySnapshot(pool);
+    assert.ok(interrupted);
+    assert.equal(interrupted.sequence, '1');
+    await pool.query('ALTER TABLE reproducao_leituras DROP CONSTRAINT test_replay_limit');
+    assert.equal(await ingest(pool, redis, options), 2);
+    const recovered = await replaySnapshot(pool);
+    assert.ok(recovered);
+    assert.equal(recovered.sourceId, interrupted.id);
+    assert.equal(recovered.sequence, '2');
+    assert.equal((await pool.query<{ count: string }>(
+      'SELECT count(*) FROM reproducao_pacotes WHERE reproducao_id = $1', [interrupted.id],
+    )).rows[0].count, '2');
+
     await redis.quit();
     await writeFile(file, first);
     await assert.rejects(ingest(pool, redis, options));
@@ -219,6 +312,9 @@ test('reprodução preserva versões e progresso confirmado mesmo em reingestão
     assert.ok(afterCacheFailure);
     assert.equal(afterCacheFailure.sequence, '1');
     assert.equal((await aggregateSeries(pool, 'A1', start, end, afterCacheFailure))[0].average, 20);
+    const removed = await removeReplays(pool, [completed.id, newest.id], true);
+    assert.equal(removed.pacotes, '4');
+    assert.equal(await replaySnapshot(pool, { id: completed.id, sequence: '2' }), null);
   } finally {
     if (!redis.isOpen) await redis.connect();
     await redis.del([`${prefix}:device:TEST`, `${prefix}:clock`, `${prefix}:replay`, `${prefix}:sequence`]);
@@ -261,6 +357,7 @@ test('expande amostras, descarta valores espúrios e resolve conflitos entre lot
       sequencia_origem bigint NOT NULL DEFAULT 0, PRIMARY KEY (dev_id, ts)
     )`);
     await pool.query(readFileSync(join(__dirname, '../database/migrations/007_reproducao.sql'), 'utf8'));
+    await pool.query(readFileSync(join(__dirname, '../database/migrations/008_fontes_reproducao.sql'), 'utf8'));
     await redis.connect();
 
     const packet = (timestamp: string, temperatures: number[]) => JSON.stringify({

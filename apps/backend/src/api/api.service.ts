@@ -1,9 +1,10 @@
 import { BadRequestException, Inject, Injectable, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
-import { Pool } from 'pg';
+import { Pool, PoolClient } from 'pg';
 import { aggregateSeries, DeviceStatus, environmentMetrics, storeMetrics } from '../metrics/metrics';
 import { DATABASE } from './tokens';
 import { AuthUser } from '../auth/auth.service';
 import { replaySnapshot } from '../telemetry/replay';
+import { withReplayRead } from '../telemetry/replay-lock';
 
 type Period = 'dia' | 'semana' | '30dias';
 export type PeriodRequest = Period | { start: Date; end: Date };
@@ -39,10 +40,12 @@ export class ApiService {
     @Inject(DATABASE) private readonly pool: Pool,
   ) {}
 
-  private async period(periodo: PeriodRequest, requested?: { id: string; sequence: string }) {
-    const snapshot = await replaySnapshot(this.pool, requested);
+  private async period(client: PoolClient, periodo: PeriodRequest, requested?: { id: string; sequence: string }) {
+    const snapshot = await replaySnapshot(client, requested);
 
-    if (!snapshot) throw new ServiceUnavailableException('Fotografia da ingestão indisponível. Execute a ingestão de telemetria.');
+    if (!snapshot) throw new ServiceUnavailableException(
+      requested ? 'Fotografia indisponível ou removida. Atualize os dados.' : 'Fotografia da ingestão indisponível. Execute a ingestão de telemetria.',
+    );
 
     const end = snapshot.now;
 
@@ -56,8 +59,12 @@ export class ApiService {
   }
 
   async listStores(options: StoreOptions, user: AuthUser) {
-    const { start, end, snapshot } = await this.period(options.periodo);
-    const rows = await this.pool.query<StoreRow>(`
+    return withReplayRead(this.pool, (client) => this.listStoresWithClient(client, options, user));
+  }
+
+  private async listStoresWithClient(client: PoolClient, options: StoreOptions, user: AuthUser) {
+    const { start, end, snapshot } = await this.period(client, options.periodo);
+    const rows = await client.query<StoreRow>(`
       SELECT l.id, l.nome, l.cidade, l.uf, l.cliente_id, c.nome AS cliente_nome,
         l.latitude, l.longitude, l.fuso_horario, l.horario_funcionamento
       FROM lojas l JOIN clientes c ON c.id = l.cliente_id
@@ -71,7 +78,7 @@ export class ApiService {
       ORDER BY l.id
     `, [options.cliente ?? null, options.busca ?? null, user.perfil, user.cliente_id, user.id]);
 
-    const environmentNames = await this.pool.query<{ id: string; nome: string }>(
+    const environmentNames = await client.query<{ id: string; nome: string }>(
       'SELECT id, nome FROM ambientes WHERE loja_id = ANY($1::text[])',
       [rows.rows.map((row) => row.id)],
     );
@@ -79,7 +86,7 @@ export class ApiService {
     const stores = [];
 
     for (const row of rows.rows) {
-      const metrics = await storeMetrics(this.pool, row.id, start, end, snapshot);
+      const metrics = await storeMetrics(client, row.id, start, end, snapshot);
       const statuses = metrics.environments.map((environment) => environment.status);
       let status: StoreStatus = 'parcial';
       if (!statuses.length || statuses.every((item) => item === 'sem_dados')) status = 'sem_dados';
@@ -125,8 +132,8 @@ export class ApiService {
     };
   }
 
-  private async findEnvironment(id: string, user: AuthUser) {
-    const result = await this.pool.query(`
+  private async findEnvironment(client: PoolClient, id: string, user: AuthUser) {
+    const result = await client.query(`
       SELECT a.id, a.nome, a.loja_id, a.conforto_min_c::float8 AS conforto_min_c,
         a.conforto_max_c::float8 AS conforto_max_c, a.horario_funcionamento,
         l.nome AS loja_nome, l.fuso_horario, d.dev_id
@@ -144,9 +151,13 @@ export class ApiService {
   }
 
   async environment(id: string, periodo: PeriodRequest, user: AuthUser) {
-    const ambiente = await this.findEnvironment(id, user);
-    const { start, end, snapshot } = await this.period(periodo);
-    const metrics = await environmentMetrics(this.pool, id, start, end, snapshot);
+    return withReplayRead(this.pool, (client) => this.environmentWithClient(client, id, periodo, user));
+  }
+
+  private async environmentWithClient(client: PoolClient, id: string, periodo: PeriodRequest, user: AuthUser) {
+    const ambiente = await this.findEnvironment(client, id, user);
+    const { start, end, snapshot } = await this.period(client, periodo);
+    const metrics = await environmentMetrics(client, id, start, end, snapshot);
 
     return {
       ambiente,
@@ -162,9 +173,13 @@ export class ApiService {
   }
 
   async series(id: string, periodo: PeriodRequest, user: AuthUser, requested?: { id: string; sequence: string }) {
-    await this.findEnvironment(id, user);
-    const { start, end, snapshot } = await this.period(periodo, requested);
-    const dados = await aggregateSeries(this.pool, id, start, end, snapshot);
+    return withReplayRead(this.pool, (client) => this.seriesWithClient(client, id, periodo, user, requested));
+  }
+
+  private async seriesWithClient(client: PoolClient, id: string, periodo: PeriodRequest, user: AuthUser, requested?: { id: string; sequence: string }) {
+    await this.findEnvironment(client, id, user);
+    const { start, end, snapshot } = await this.period(client, periodo, requested);
+    const dados = await aggregateSeries(client, id, start, end, snapshot);
     const duration = end.getTime() - start.getTime();
 
     return {

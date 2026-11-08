@@ -1,6 +1,7 @@
 import { createPool } from '../database/db';
 import { aggregateSeries, environmentMetrics, storeMetrics } from './metrics';
 import { replaySnapshot } from '../telemetry/replay';
+import { withReplayRead } from '../telemetry/replay-lock';
 
 async function main(): Promise<void> {
   const [kind, id, startText, endText, nowText] = process.argv.slice(2);
@@ -22,19 +23,21 @@ async function main(): Promise<void> {
   const pool = createPool();
 
   try {
-    const snapshot = await replaySnapshot(pool);
-    if (!snapshot) throw new Error('Fotografia da ingestão indisponível. Execute a ingestão de telemetria.');
-    if (now.getTime() !== snapshot.now.getTime()) {
-      throw new Error('A referência deve ser igual à referência da reprodução atual.');
-    }
-    if (kind === 'ambiente') {
-      const metrics = await environmentMetrics(pool, id, start, end, snapshot);
-      const series = await aggregateSeries(pool, id, start, end, snapshot);
-      console.log(JSON.stringify({ metrics, series }, null, 2));
-    } else {
-      const metrics = await storeMetrics(pool, id, start, end, snapshot);
-      console.log(JSON.stringify(metrics, null, 2));
-    }
+    await withReplayRead(pool, async (client) => {
+      const snapshot = await replaySnapshot(client);
+      if (!snapshot) throw new Error('Fotografia da ingestão indisponível. Execute a ingestão de telemetria.');
+      if (now.getTime() !== snapshot.now.getTime()) {
+        throw new Error('A referência deve ser igual à referência da reprodução atual.');
+      }
+      if (kind === 'ambiente') {
+        const metrics = await environmentMetrics(client, id, start, end, snapshot);
+        const series = await aggregateSeries(client, id, start, end, snapshot);
+        console.log(JSON.stringify({ metrics, series }, null, 2));
+      } else {
+        const metrics = await storeMetrics(client, id, start, end, snapshot);
+        console.log(JSON.stringify(metrics, null, 2));
+      }
+    });
   } finally {
     await pool.end();
   }

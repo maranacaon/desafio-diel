@@ -1,12 +1,19 @@
-import { createReadStream } from 'node:fs';
-import { randomUUID } from 'node:crypto';
+import { createReadStream, createWriteStream } from 'node:fs';
+import { createHash, randomUUID } from 'node:crypto';
+import { mkdtemp, rm, rmdir } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { createInterface } from 'node:readline';
+import { Transform } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { Pool } from 'pg';
 import { createClient } from 'redis';
 import { Packet, parsePacket } from './packet';
 
 type RedisClient = ReturnType<typeof createClient>;
+
+const PROCESSING_VERSION = 1;
 
 const UPDATE_CACHE = `
 local records = cjson.decode(ARGV[1])
@@ -39,6 +46,8 @@ export interface IngestOptions {
 export async function ingest(pool: Pool, redis: RedisClient, options: IngestOptions): Promise<number> {
   const client = await pool.connect();
   let locked = false;
+  let directory: string | undefined;
+  let copyPath: string | undefined;
 
   try {
     const result = await client.query<{ locked: boolean }>(
@@ -48,11 +57,47 @@ export async function ingest(pool: Pool, redis: RedisClient, options: IngestOpti
 
     if (!locked) throw new Error('Já existe uma ingestão em execução.');
 
+    directory = await mkdtemp(join(tmpdir(), 'celsius-telemetry-'));
+    copyPath = join(directory, 'source.jsonl');
+    const hash = createHash('sha256');
+
+    await pipeline(
+      createReadStream(options.path),
+      new Transform({
+        transform(chunk: Buffer, _encoding, callback) {
+          hash.update(chunk);
+          callback(null, chunk);
+        },
+      }),
+      createWriteStream(copyPath, { flags: 'wx', mode: 0o600 }),
+    );
+
+    const fileHash = hash.digest('hex');
     const replayId = randomUUID();
+    let sourceId: string;
+    let materialized: number;
     await client.query('BEGIN');
 
     try {
-      await client.query('INSERT INTO reproducoes (id) VALUES ($1)', [replayId]);
+      const source = await client.query<{ id: string; materializada_ate: string }>(`
+        SELECT id, materializada_ate FROM reproducoes
+        WHERE arquivo_hash = $1 AND versao_processamento = $2
+      `, [fileHash, PROCESSING_VERSION]);
+
+      sourceId = source.rows[0]?.id ?? replayId;
+      materialized = Number(source.rows[0]?.materializada_ate ?? 0);
+
+      if (!Number.isSafeInteger(materialized)) throw new Error('Progresso da fonte excede o limite seguro.');
+
+      if (source.rows.length) {
+        await client.query('INSERT INTO reproducoes (id, fonte_id) VALUES ($1, $2)', [replayId, sourceId]);
+      } else {
+        await client.query(`
+          INSERT INTO reproducoes (id, fonte_id, arquivo_hash, versao_processamento)
+          VALUES ($1, $1, $2, $3)
+        `, [replayId, fileHash, PROCESSING_VERSION]);
+      }
+
       await client.query(`
         INSERT INTO reproducao_atual (unico, reproducao_id) VALUES (true, $1)
         ON CONFLICT (unico) DO UPDATE SET reproducao_id = EXCLUDED.reproducao_id
@@ -66,7 +111,7 @@ export async function ingest(pool: Pool, redis: RedisClient, options: IngestOpti
 
     let batch: Packet[] = [];
     let lineNumber = 0;
-    const lines = createInterface({ input: createReadStream(options.path, { encoding: 'utf8' }), crlfDelay: Infinity });
+    const lines = createInterface({ input: createReadStream(copyPath, { encoding: 'utf8' }), crlfDelay: Infinity });
 
     for await (const line of lines) {
       lineNumber++;
@@ -78,19 +123,25 @@ export async function ingest(pool: Pool, redis: RedisClient, options: IngestOpti
       }
 
       if (batch.length === options.batchSize) {
-        await persistBatch(client, redis, batch, options.cachePrefix, replayId);
+        await persistBatch(client, redis, batch, options.cachePrefix, replayId, sourceId, materialized);
+        materialized = Math.max(materialized, batch[batch.length - 1].sequence);
         batch = [];
 
         if (options.delayMs > 0) await sleep(options.delayMs);
       }
     }
 
-    if (batch.length > 0) await persistBatch(client, redis, batch, options.cachePrefix, replayId);
+    if (batch.length > 0) await persistBatch(client, redis, batch, options.cachePrefix, replayId, sourceId, materialized);
 
     return lineNumber;
   } finally {
     try {
-      if (locked) await client.query("SELECT pg_advisory_unlock(hashtext('celsius-telemetry-ingest'))");
+      try {
+        if (copyPath) await rm(copyPath, { force: true });
+        if (directory) await rmdir(directory);
+      } finally {
+        if (locked) await client.query("SELECT pg_advisory_unlock(hashtext('celsius-telemetry-ingest'))");
+      }
     } finally {
       client.release();
     }
@@ -103,6 +154,8 @@ async function persistBatch(
   batch: Packet[],
   prefix: string,
   replayId: string,
+  sourceId: string,
+  materialized: number,
 ): Promise<void> {
   const records = batch.map((packet) => ({
     packet_ts: packet.timestamp, dev_id: packet.devId, payload_hash: packet.hash,
@@ -111,27 +164,31 @@ async function persistBatch(
   }));
 
   const payload = JSON.stringify(records);
+  const newRecords = records.filter((record) => record.seq > materialized);
+  const newPayload = JSON.stringify(newRecords);
 
   await client.query('BEGIN');
 
   try {
-    await client.query(`
-      INSERT INTO reproducao_pacotes (reproducao_id, sequencia, dev_id, packet_ts)
-      SELECT $2::uuid, seq, dev_id, packet_ts
-      FROM jsonb_to_recordset($1::jsonb) AS p(seq bigint, dev_id text, packet_ts timestamptz)
-    `, [payload, replayId]);
+    if (newRecords.length) {
+      await client.query(`
+        INSERT INTO reproducao_pacotes (reproducao_id, sequencia, dev_id, packet_ts)
+        SELECT $2::uuid, seq, dev_id, packet_ts
+        FROM jsonb_to_recordset($1::jsonb) AS p(seq bigint, dev_id text, packet_ts timestamptz)
+      `, [newPayload, sourceId]);
 
-    await client.query(`
-      INSERT INTO reproducao_leituras (reproducao_id, dev_id, ts, sequencia, temperatura)
-      SELECT $2::uuid, p.dev_id,
-        p.packet_ts - (cardinality(p.temperaturas) - a.posicao) * p.sampling_time * INTERVAL '1 second',
-        p.seq, a.temperatura
-      FROM jsonb_to_recordset($1::jsonb) AS p(
-        packet_ts timestamptz, dev_id text, sampling_time smallint, temperaturas real[], seq bigint
-      )
-      CROSS JOIN LATERAL unnest(p.temperaturas) WITH ORDINALITY AS a(temperatura, posicao)
-      WHERE a.temperatura NOT IN (-127, 85)
-    `, [payload, replayId]);
+      await client.query(`
+        INSERT INTO reproducao_leituras (reproducao_id, dev_id, ts, sequencia, temperatura)
+        SELECT $2::uuid, p.dev_id,
+          p.packet_ts - (cardinality(p.temperaturas) - a.posicao) * p.sampling_time * INTERVAL '1 second',
+          p.seq, a.temperatura
+        FROM jsonb_to_recordset($1::jsonb) AS p(
+          packet_ts timestamptz, dev_id text, sampling_time smallint, temperaturas real[], seq bigint
+        )
+        CROSS JOIN LATERAL unnest(p.temperaturas) WITH ORDINALITY AS a(temperatura, posicao)
+        WHERE a.temperatura NOT IN (-127, 85)
+      `, [newPayload, sourceId]);
+    }
 
     await client.query(`
       INSERT INTO telemetria_bruta
@@ -169,6 +226,11 @@ async function persistBatch(
         SET temperatura = EXCLUDED.temperatura, sequencia_origem = EXCLUDED.sequencia_origem
         WHERE EXCLUDED.sequencia_origem > leituras_tratadas.sequencia_origem
     `, [payload]);
+
+    if (batch[batch.length - 1].sequence > materialized) {
+      await client.query('UPDATE reproducoes SET materializada_ate = $2 WHERE id = $1',
+        [sourceId, batch[batch.length - 1].sequence]);
+    }
 
     await client.query(`
       INSERT INTO reproducao_lotes (reproducao_id, sequencia, referencia) VALUES ($1, $2, $3)

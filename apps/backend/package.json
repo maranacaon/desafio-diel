@@ -9,6 +9,7 @@
     "db:migrate": "node --env-file=../../.env -r ts-node/register src/database/migrate.ts",
     "db:seed": "node --env-file=../../.env -r ts-node/register src/database/seed-cadastro.ts",
     "telemetry:ingest": "node --env-file=../../.env -r ts-node/register src/telemetry/ingest-cli.ts",
+    "telemetry:retention": "node --env-file=../../.env -r ts-node/register src/telemetry/retention-cli.ts",
     "metrics": "node --env-file=../../.env -r ts-node/register src/metrics/metrics-cli.ts",
     "auth:senha": "node --env-file=../../.env -r ts-node/register src/auth/set-password.ts",
     "test": "node --test -r ts-node/register src/telemetry/packet.test.ts src/metrics/metrics.test.ts src/auth/read-password.test.ts",

@@ -97,7 +97,7 @@ async function json(path: string, signal: AbortSignal): Promise<unknown> {
       throw new AuthApiError('Ambiente não encontrado ou indisponível para seu perfil.', 404);
     }
     if (error instanceof AuthApiError && error.status === 503) {
-      throw new AuthApiError('Dados indisponíveis. Verifique a ingestão de telemetria.', 503);
+      throw new AuthApiError('Dados ou fotografia indisponíveis. Atualize a página ou verifique a ingestão de telemetria.', 503);
     }
     throw error;
   }
