@@ -52,6 +52,8 @@ O frontend usa Tailwind CSS compilado pelo Vite e tokens de identidade em `apps/
 
 Por padrão o frontend acessa a API em `http://localhost:3000`. Para outra URL, defina `VITE_API_BASE_URL` no ambiente do processo Vite antes de iniciá-lo. Use o mesmo hostname no frontend e na API para o cookie `SameSite=Strict`, e configure `FRONTEND_ORIGIN` com a origem exata do frontend. A recuperação de senha pela interface e uma política de privacidade não estão implementadas.
 
+A fonte Onest é carregada pelo Google Fonts; sem acesso ao serviço, a interface usa fontes sans-serif do sistema. O navegador se conecta ao Google para buscar a fonte.
+
 Execute os testes unitários do frontend com `npm run test --workspace=@celsius/frontend`.
 
 ### Teste de ponta a ponta
