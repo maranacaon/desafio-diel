@@ -48,7 +48,7 @@ test('calcula conforto em horário local, lacunas, status e agregações no banc
 
     const start = new Date('2026-01-12T12:00:00Z');
     const end = new Date('2026-01-12T13:00:00Z');
-    const snapshot = { id: replayId, sequence: '1', now: end };
+    const snapshot = { id: replayId, sourceId: replayId, sequence: '1', now: end };
     const environment = await environmentMetrics(pool, 'A1', start, end, snapshot);
 
     assert.equal(environment.status, 'online');
@@ -98,7 +98,8 @@ test('calcula conforto em horário local, lacunas, status e agregações no banc
       SELECT $1, 2, dev_id, ts, temperatura FROM leituras_tratadas WHERE dev_id = 'D3'`, [replayId]);
     const overnightStart = new Date('2026-01-13T02:59:00Z');
     const overnightEnd = new Date('2026-01-13T03:01:00Z');
-    const overnight = await environmentMetrics(pool, 'A3', overnightStart, overnightEnd, { id: replayId, sequence: '2', now: overnightEnd });
+    const overnight = await environmentMetrics(pool, 'A3', overnightStart, overnightEnd,
+      { id: replayId, sourceId: replayId, sequence: '2', now: overnightEnd });
     assert.equal(overnight.comfort.operatingSeconds, 120);
     assert.equal(overnight.comfort.coveredSeconds, 120);
     assert.equal(overnight.comfort.percentage, 100);

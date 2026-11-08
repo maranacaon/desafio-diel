@@ -47,6 +47,14 @@ describe('API de ambientes', () => {
     await expect(getEnvironment('A1', 'dia', signal)).rejects.toThrow('Ambiente não encontrado');
   });
 
+  it('orienta atualizar quando a fotografia da série estiver indisponível', async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce(response(detail)).mockResolvedValueOnce(response({}, 503));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(getEnvironment('A1', 'dia', new AbortController().signal))
+      .rejects.toThrow('fotografia indisponíveis');
+  });
+
   it('rejeita respostas inválidas e intervalos divergentes', async () => {
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(response({ ...detail, ambiente: { ...detail.ambiente, fuso_horario: 'inválido' } }))

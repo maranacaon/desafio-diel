@@ -1,4 +1,4 @@
-import { Pool } from 'pg';
+import { Pool, PoolClient } from 'pg';
 import { ReplaySnapshot } from '../telemetry/replay';
 
 export type DeviceStatus = 'online' | 'offline' | 'sem_dados';
@@ -70,7 +70,7 @@ function validatePeriod(start: Date, end: Date, now: Date): void {
 }
 
 export async function environmentMetrics(
-  pool: Pool, environmentId: string, start: Date, end: Date, snapshot: ReplaySnapshot,
+  pool: Pool | PoolClient, environmentId: string, start: Date, end: Date, snapshot: ReplaySnapshot,
 ): Promise<EnvironmentMetrics> {
   const { now } = snapshot;
   validatePeriod(start, end, now);
@@ -138,7 +138,7 @@ export async function environmentMetrics(
       COALESCE((SELECT sum(segundos) FROM duracoes
         WHERE temperatura >= a.conforto_min_c AND temperatura <= a.conforto_max_c), 0)::double precision AS comfortable_seconds
     FROM ambiente a
-  `, [environmentId, start, end, now, snapshot.id, snapshot.sequence]);
+  `, [environmentId, start, end, now, snapshot.sourceId, snapshot.sequence]);
 
   const row = result.rows[0];
   if (!row) throw new Error(`Ambiente não encontrado: ${environmentId}`);
@@ -153,7 +153,7 @@ export async function environmentMetrics(
 }
 
 export async function storeMetrics(
-  pool: Pool, storeId: string, start: Date, end: Date, snapshot: ReplaySnapshot,
+  pool: Pool | PoolClient, storeId: string, start: Date, end: Date, snapshot: ReplaySnapshot,
 ): Promise<{ environments: EnvironmentMetrics[]; comfort: ComfortSummary }> {
   validatePeriod(start, end, snapshot.now);
 
@@ -171,7 +171,7 @@ export async function storeMetrics(
 }
 
 export async function aggregateSeries(
-  pool: Pool, environmentId: string, start: Date, end: Date, snapshot: ReplaySnapshot,
+  pool: Pool | PoolClient, environmentId: string, start: Date, end: Date, snapshot: ReplaySnapshot,
 ): Promise<SeriesBucket[]> {
   validatePeriod(start, end, snapshot.now);
   const durationMs = end.getTime() - start.getTime();
@@ -197,7 +197,7 @@ export async function aggregateSeries(
       count(*) AS samples
     FROM versoes r
     GROUP BY bucket ORDER BY bucket
-  `, [environmentId, start, end, bucket, snapshot.id, snapshot.sequence]);
+  `, [environmentId, start, end, bucket, snapshot.sourceId, snapshot.sequence]);
 
   return result.rows.map((row) => ({
     timestamp: row.bucket.toISOString(),

@@ -12,6 +12,7 @@
     "db:migrate": "npm run db:migrate --workspace=@celsius/backend",
     "db:seed": "npm run db:seed --workspace=@celsius/backend",
     "telemetry:ingest": "npm run telemetry:ingest --workspace=@celsius/backend",
+    "telemetry:retention": "npm run telemetry:retention --workspace=@celsius/backend --",
     "metrics": "npm run metrics --workspace=@celsius/backend --",
     "auth:senha": "npm run auth:senha --workspace=@celsius/backend --",
     "test:integration": "npm run test:integration --workspace=@celsius/backend",

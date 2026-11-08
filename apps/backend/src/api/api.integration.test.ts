@@ -60,6 +60,7 @@ test('API filtra e pagina lojas, serve ambientes e valida solicitações', async
     `);
 
     await pool.query(readFileSync(join(__dirname, '../database/migrations/007_reproducao.sql'), 'utf8'));
+    await pool.query(readFileSync(join(__dirname, '../database/migrations/008_fontes_reproducao.sql'), 'utf8'));
     const replayId = randomUUID();
 
     await pool.query('INSERT INTO reproducoes (id) VALUES ($1)', [replayId]);
@@ -167,7 +168,9 @@ test('API filtra e pagina lojas, serve ambientes e valida solicitações', async
       assert.equal(current.body.dados[0].average, 29);
       assert.equal((await get(`/ambientes/A1/serie?reproducao=${replayId}`)).status, 400);
       assert.equal((await get(`/ambientes/A1/serie?reproducao=${replayId}&sequencia=9223372036854775808`)).status, 400);
-      assert.equal((await get(`/ambientes/A1/serie?reproducao=${replayId}&sequencia=4`)).status, 503);
+      const missingSnapshot = await get(`/ambientes/A1/serie?reproducao=${replayId}&sequencia=4`);
+      assert.equal(missingSnapshot.status, 503);
+      assert.match(missingSnapshot.body.message, /Fotografia indisponível ou removida/);
 
       await pool.query("DELETE FROM reproducao_lotes WHERE reproducao_id = $1 AND sequencia = 3", [replayId]);
       await pool.query("DELETE FROM reproducao_leituras WHERE reproducao_id = $1 AND sequencia = 3", [replayId]);
