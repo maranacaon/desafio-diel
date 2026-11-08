@@ -54,6 +54,21 @@ Por padrão o frontend acessa a API em `http://localhost:3000`. Para outra URL, 
 
 Execute os testes unitários do frontend com `npm run test --workspace=@celsius/frontend`.
 
+### Teste de ponta a ponta
+
+O teste E2E usa Playwright e Chromium para verificar login inválido e válido, autorização por perfil, busca, navegação pelo detalhe e tabela histórica, troca de período, persistência da sessão e saída. Ele usa a API NestJS real com dados fictícios em um schema PostgreSQL temporário, sem alterar cadastros ou usuários da aplicação. Ainda não cobre a recepção de alertas, pois essa funcionalidade não foi implementada.
+
+Com o `.env` configurado e o PostgreSQL/TimescaleDB e Redis ativos, execute:
+
+```bash
+docker compose up -d
+npm install
+npx playwright install chromium --no-shell
+npm run test:e2e
+```
+
+O teste inicia sua própria API em `127.0.0.1:3197` e o Vite em `127.0.0.1:5197`; ambas as portas devem estar livres. Ele precisa de permissão para criar e remover schemas no banco configurado em `DATABASE_URL` e da extensão TimescaleDB disponível em `public`. O schema de teste é removido ao encerrar normalmente, inclusive após falhas do teste. Se o processo for interrompido abruptamente, pode ser necessário remover manualmente o schema `test_e2e_*` específico depois de verificá-lo. Os rastros de falhas ficam em `apps/frontend/test-results`, ignorados pelo Git.
+
 ## API REST
 
 Execute o backend com `npm run dev:backend` depois de iniciar PostgreSQL e Redis, aplicar as migrations, carregar o cadastro, definir senhas e executar a ingestão. As rotas de dados exigem sessão autenticada e respeitam o perfil do usuário.

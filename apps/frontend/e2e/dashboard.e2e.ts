@@ -1,0 +1,103 @@
+import { ChildProcess, fork } from 'node:child_process';
+import { resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { expect, test } from '@playwright/test';
+
+let server: ChildProcess | undefined;
+
+test.beforeAll(async () => {
+  test.setTimeout(90000);
+  const backend = fileURLToPath(new URL('../../backend/', import.meta.url));
+  server = fork(resolve(backend, 'src/e2e/server.ts'), [], {
+    cwd: backend,
+    env: { ...process.env, TS_NODE_PROJECT: resolve(backend, 'tsconfig.json') },
+    execArgv: [`--env-file=${resolve(backend, '../../.env')}`, '-r', 'ts-node/register'],
+    stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
+  });
+
+  const child = server;
+  await new Promise<void>((resolveReady, reject) => {
+    const timer = setTimeout(() => {
+      child.kill();
+      reject(new Error('O servidor E2E não iniciou em 60 segundos.'));
+    }, 60000);
+
+    child.once('error', (error) => {
+      clearTimeout(timer);
+      reject(error);
+    });
+    child.once('exit', (code) => {
+      clearTimeout(timer);
+      reject(new Error(`O servidor E2E encerrou antes de iniciar (código ${code}).`));
+    });
+    child.once('message', (message) => {
+      clearTimeout(timer);
+      if (message === 'ready') resolveReady();
+      else reject(new Error('Resposta inesperada do servidor E2E.'));
+    });
+  });
+});
+
+test.afterAll(async () => {
+  test.setTimeout(45000);
+  if (!server || server.exitCode !== null || server.signalCode !== null) return;
+  const child = server;
+
+  await new Promise<void>((resolveClosed, reject) => {
+    const timer = setTimeout(() => {
+      child.kill();
+      reject(new Error('O servidor E2E não encerrou em 30 segundos.'));
+    }, 30000);
+
+    child.once('exit', (code) => {
+      clearTimeout(timer);
+      if (code === 0) resolveClosed();
+      else reject(new Error(`O servidor E2E encerrou com código ${code}.`));
+    });
+    child.send('shutdown');
+  });
+});
+
+test('faz login, filtra lojas e navega pelo histórico do ambiente', async ({ page }) => {
+  await page.goto('/');
+  await expect(page.getByRole('heading', { name: 'Entrar' })).toBeVisible();
+  await page.getByLabel('E-mail').fill('gestor@example.test');
+  await page.getByLabel('Senha').fill('senha-incorreta');
+  await page.getByRole('button', { name: 'Login' }).click();
+  await expect(page.getByRole('alert')).toContainText('E-mail ou senha inválidos');
+
+  await page.getByLabel('Senha').fill('senha-e2e-exemplo');
+  await page.getByRole('button', { name: 'Login' }).click();
+  await expect(page.getByRole('heading', { name: 'Monitoramento da rede' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Loja Exemplo' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Loja Restrita' })).toHaveCount(0);
+  expect((await page.request.get('http://127.0.0.1:3197/ambientes/A2')).status()).toBe(404);
+
+  await page.getByLabel('Buscar lojas').fill('inexistente');
+  await expect(page.getByText('Nenhuma loja encontrada para os filtros selecionados.')).toBeVisible();
+  await page.getByLabel('Buscar lojas').fill('Exemplo');
+  await expect(page.getByRole('button', { name: 'Sala Principal' })).toBeVisible();
+
+  await page.reload();
+  await expect(page.getByRole('heading', { name: 'Monitoramento da rede' })).toBeVisible();
+  await page.getByRole('button', { name: 'Sala Principal' }).click();
+  await expect(page.getByRole('heading', { name: 'Sala Principal' })).toBeVisible();
+  await expect(page.getByText('Dispositivo: D1')).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Histórico de temperatura' })).toBeVisible();
+  await page.getByText('Ver leituras em tabela').click();
+  const table = page.getByRole('table', { name: 'Temperaturas agregadas por intervalo' });
+  await expect(table).toBeVisible();
+  await expect(table.getByRole('cell', { name: '23 °C' })).toHaveCount(3);
+  await page.getByRole('region', { name: 'Sala Principal' }).getByLabel('Período').selectOption('semana');
+  await expect(page.getByText('Cada ponto mostra a média das leituras em um intervalo de 30 minutos.')).toBeVisible();
+  await page.getByText('Ver leituras em tabela').click();
+  await expect(table.getByRole('cell', { name: '23 °C' })).toHaveCount(3);
+
+  await page.getByRole('button', { name: 'Voltar para lojas' }).click();
+  await expect(page.getByRole('heading', { name: 'Monitoramento da rede' })).toBeVisible();
+  await page.getByRole('button', { name: 'Sair' }).click();
+  await expect(page.getByRole('heading', { name: 'Entrar' })).toBeVisible();
+  expect((await page.request.get('http://127.0.0.1:3197/lojas')).status()).toBe(401);
+  await page.reload();
+  await expect(page.getByRole('heading', { name: 'Entrar' })).toBeVisible();
+});
