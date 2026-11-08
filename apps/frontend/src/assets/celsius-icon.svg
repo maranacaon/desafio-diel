@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 132 132">
+  <defs>
+    <linearGradient id="celsius-gradient" x1="66" y1="121.462" x2="66" y2="9.53846" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#00B9CE" />
+      <stop offset="1" stop-color="#363BC4" />
+    </linearGradient>
+  </defs>
+  <path d="M66 114C93.062 114 115 92.2858 115 65.5C115 38.7142 93.062 17 66 17C38.938 17 17 38.7142 17 65.5C17 92.2858 38.938 114 66 114Z" fill="none" stroke="url(#celsius-gradient)" stroke-width="22" />
+</svg>

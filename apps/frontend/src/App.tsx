@@ -8,6 +8,12 @@ import { EnvironmentPage } from './features/environments/environment-page';
 export function App() {
   const { session, busy, actionError, signIn, signOut, retry, expireSession } = useAuth();
   const [environmentId, setEnvironmentId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (session.status === 'anonymous') document.title = 'Entrar em Celsius 360';
+    else if (session.status === 'authenticated') document.title = 'Celsius 360';
+  }, [session.status]);
+
   const handleSessionExpired = useCallback(() => {
     setEnvironmentId(null);
     expireSession();
@@ -51,4 +57,4 @@ export function App() {
     </AppShell>
   );
 }
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';

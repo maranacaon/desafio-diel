@@ -61,6 +61,14 @@ test.afterAll(async () => {
 test('faz login, filtra lojas e navega pelo histórico do ambiente', async ({ page }) => {
   await page.goto('/');
   await expect(page.getByRole('heading', { name: 'Entrar' })).toBeVisible();
+  await expect(page.locator('body')).toHaveCSS('font-family', /Onest/);
+  await expect(page).toHaveTitle('Entrar em Celsius 360');
+  const icon = await page.locator('link[rel="icon"]').getAttribute('href');
+  if (!icon) throw new Error('Ícone da aba não encontrado.');
+  const iconResponse = await page.request.get(new URL(icon, page.url()).toString());
+  expect(iconResponse.ok()).toBe(true);
+  expect(iconResponse.headers()['content-type']).toContain('image/svg+xml');
+
   await page.getByLabel('E-mail').fill('gestor@example.test');
   await page.getByLabel('Senha').fill('senha-incorreta');
   await page.getByRole('button', { name: 'Login' }).click();
@@ -69,6 +77,7 @@ test('faz login, filtra lojas e navega pelo histórico do ambiente', async ({ pa
   await page.getByLabel('Senha').fill('senha-e2e-exemplo');
   await page.getByRole('button', { name: 'Login' }).click();
   await expect(page.getByRole('heading', { name: 'Monitoramento da rede' })).toBeVisible();
+  await expect(page).toHaveTitle('Celsius 360');
   await expect(page.getByRole('heading', { name: 'Loja Exemplo' })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Loja Restrita' })).toHaveCount(0);
   expect((await page.request.get('http://127.0.0.1:3197/ambientes/A2')).status()).toBe(404);
@@ -80,6 +89,7 @@ test('faz login, filtra lojas e navega pelo histórico do ambiente', async ({ pa
 
   await page.reload();
   await expect(page.getByRole('heading', { name: 'Monitoramento da rede' })).toBeVisible();
+  await expect(page).toHaveTitle('Celsius 360');
   await page.getByRole('button', { name: 'Sala Principal' }).click();
   await expect(page.getByRole('heading', { name: 'Sala Principal' })).toBeVisible();
   await expect(page.getByText('Dispositivo: D1')).toBeVisible();
@@ -97,7 +107,18 @@ test('faz login, filtra lojas e navega pelo histórico do ambiente', async ({ pa
   await expect(page.getByRole('heading', { name: 'Monitoramento da rede' })).toBeVisible();
   await page.getByRole('button', { name: 'Sair' }).click();
   await expect(page.getByRole('heading', { name: 'Entrar' })).toBeVisible();
+  await expect(page).toHaveTitle('Entrar em Celsius 360');
   expect((await page.request.get('http://127.0.0.1:3197/lojas')).status()).toBe(401);
   await page.reload();
   await expect(page.getByRole('heading', { name: 'Entrar' })).toBeVisible();
+  await expect(page).toHaveTitle('Entrar em Celsius 360');
+
+  await page.getByLabel('E-mail').fill('gestor@example.test');
+  await page.getByLabel('Senha').fill('senha-e2e-exemplo');
+  await page.getByRole('button', { name: 'Login' }).click();
+  await expect(page.getByRole('heading', { name: 'Monitoramento da rede' })).toBeVisible();
+  await page.context().clearCookies();
+  await page.getByLabel('Período').selectOption('semana');
+  await expect(page.getByText('Sua sessão expirou. Entre novamente para continuar.')).toBeVisible();
+  await expect(page).toHaveTitle('Entrar em Celsius 360');
 });
