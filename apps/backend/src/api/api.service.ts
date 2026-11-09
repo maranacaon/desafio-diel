@@ -10,15 +10,18 @@ type Period = 'dia' | 'semana' | '30dias';
 export type PeriodRequest = Period | { start: Date; end: Date };
 type StoreStatus = DeviceStatus | 'parcial';
 
-interface StoreOptions {
+interface SummaryOptions {
   cliente?: string;
   busca?: string;
+  periodo: PeriodRequest;
+}
+
+interface StoreOptions extends SummaryOptions {
   status: 'todos' | StoreStatus;
   ordenar: 'nome' | 'cidade' | 'conforto';
   ordem: 'asc' | 'desc';
   pagina: number;
   limite: number;
-  periodo: PeriodRequest;
 }
 
 interface StoreRow {
@@ -69,8 +72,46 @@ export class ApiService {
     return withReplayRead(this.pool, (client) => this.listStoresWithClient(client, options, user));
   }
 
-  private async listStoresWithClient(client: PoolClient, options: StoreOptions, user: AuthUser) {
+  async storesSummary(options: SummaryOptions, user: AuthUser) {
+    return withReplayRead(this.pool, (client) => this.storesSummaryWithClient(client, options, user));
+  }
+
+  private async storesSummaryWithClient(client: PoolClient, options: SummaryOptions, user: AuthUser) {
     const { start, end, snapshot } = await this.period(client, options.periodo);
+    const stores = await this.visibleStores(client, options, user);
+    const environments = stores.length
+      ? await client.query<{ id: string; loja_id: string }>(
+        'SELECT id, loja_id FROM ambientes WHERE loja_id = ANY($1::text[]) ORDER BY id',
+        [stores.map((row) => row.id)],
+      )
+      : { rows: [] };
+    const metrics = await environmentsMetrics(client, environments.rows.map((row) => row.id), start, end, snapshot);
+    const storeByEnvironment = new Map(environments.rows.map((row) => [row.id, row.loja_id]));
+    const statusesByStore = new Map<string, DeviceStatus[]>();
+    for (const environment of metrics) {
+      const storeId = storeByEnvironment.get(environment.environmentId);
+      if (storeId === undefined) throw new Error(`Loja do ambiente indisponível: ${environment.environmentId}`);
+      statusesByStore.set(storeId, [...(statusesByStore.get(storeId) ?? []), environment.status]);
+    }
+
+    const lojas = { total: stores.length, online: 0, offline: 0, parcial: 0, sem_dados: 0 };
+    for (const store of stores) lojas[storeStatus(statusesByStore.get(store.id) ?? [])] += 1;
+
+    return {
+      lojas,
+      ambientes: { total: environments.rows.length },
+      conforto: combineComfort(metrics.map((environment) => environment.comfort)),
+      periodo: {
+        inicio: start.toISOString(),
+        fim: end.toISOString(),
+        referencia: snapshot.now.toISOString(),
+        reproducao: snapshot.id,
+        sequencia: snapshot.sequence,
+      },
+    };
+  }
+
+  private async visibleStores(client: PoolClient, options: SummaryOptions, user: AuthUser) {
     const rows = await client.query<StoreRow>(`
       SELECT l.id, l.nome, l.cidade, l.uf, l.cliente_id, c.nome AS cliente_nome,
         l.latitude, l.longitude, l.fuso_horario, l.horario_funcionamento
@@ -84,8 +125,12 @@ export class ApiService {
             (SELECT 1 FROM usuario_lojas ul WHERE ul.usuario_id = $5 AND ul.loja_id = l.id)))
       ORDER BY l.id
     `, [options.cliente ?? null, options.busca ?? null, user.perfil, user.cliente_id, user.id]);
+    return rows.rows;
+  }
 
-    let eligibleRows = rows.rows;
+  private async listStoresWithClient(client: PoolClient, options: StoreOptions, user: AuthUser) {
+    const { start, end, snapshot } = await this.period(client, options.periodo);
+    let eligibleRows = await this.visibleStores(client, options, user);
     if (options.status !== 'todos' && eligibleRows.length) {
       const statusRows = await client.query<{ loja_id: string; last_packet: Date | null }>(`
         SELECT a.loja_id, (

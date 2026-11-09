@@ -248,6 +248,20 @@ test('API filtra e pagina lojas, serve ambientes e valida solicitações', async
       }
       await pool.query("DELETE FROM reproducao_leituras WHERE dev_id = 'D5'; DELETE FROM dispositivos WHERE dev_id = 'D5'; DELETE FROM ambientes WHERE id = 'A5'; DELETE FROM lojas WHERE id IN ('L4', 'L5')");
       const statusStores = await get('/lojas?ordenar=nome');
+      const summary = await get('/lojas/resumo');
+      assert.equal(summary.status, 200);
+      const countBy = (status: string) => statusStores.body.dados.filter((store: { status: string }) => store.status === status).length;
+      assert.deepEqual(summary.body.lojas, {
+        total: statusStores.body.dados.length, online: countBy('online'), offline: countBy('offline'),
+        parcial: countBy('parcial'), sem_dados: countBy('sem_dados'),
+      });
+      assert.equal(summary.body.ambientes.total, statusStores.body.dados.reduce(
+        (sum: number, store: { ambientes: unknown[] }) => sum + store.ambientes.length, 0));
+      assert.equal(summary.body.periodo.referencia, statusStores.body.periodo.referencia);
+      const filteredSummary = await get('/lojas/resumo?cliente=C1&busca=recife');
+      assert.equal(filteredSummary.body.lojas.total, 2);
+      assert.equal((await get('/lojas/resumo?status=online')).status, 400);
+      assert.equal((await get('/lojas/resumo?periodo=ano')).status, 400);
       for (const status of ['online', 'offline', 'parcial', 'sem_dados']) {
         const byStatus = await get(`/lojas?status=${status}&ordenar=nome&limite=1`);
         const expected = statusStores.body.dados.filter((store: { status: string }) => store.status === status);
@@ -353,6 +367,8 @@ test('API filtra e pagina lojas, serve ambientes e valida solicitações', async
       assert.ok(supervisorCookie);
       const supervisorStores = await fetch(`${base}/lojas`, { headers: { Cookie: supervisorCookie } });
       assert.deepEqual((await supervisorStores.json()).dados.map((item: { id: string }) => item.id), ['L1']);
+      const supervisorSummary = await fetch(`${base}/lojas/resumo`, { headers: { Cookie: supervisorCookie } });
+      assert.equal((await supervisorSummary.json()).lojas.total, 1);
       assert.equal((await fetch(`${base}/ambientes/A3`, { headers: { Cookie: supervisorCookie } })).status, 404);
       assert.equal((await fetch(`${base}/ambientes/A3/serie`, { headers: { Cookie: supervisorCookie } })).status, 404);
       const wrongClient = await fetch(`${base}/lojas?cliente=C2`, { headers: { Cookie: managerCookie } });

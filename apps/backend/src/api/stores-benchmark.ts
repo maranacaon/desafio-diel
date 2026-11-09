@@ -146,6 +146,30 @@ async function main(): Promise<void> {
       console.log(`${scenario.name}: ${timings.map((value) => `${value.toFixed(0)} ms`).join(', ')}`);
     }
 
+    console.log('Resumo da rede (GET /lojas/resumo):');
+
+    for (const [name, periodo] of [['resumo / dia', 'dia'], ['resumo / 30 dias', '30dias']]) {
+      const timings: number[] = [];
+
+      for (let iteration = 0; iteration <= samples; iteration++) {
+        const start = performance.now();
+        const response = await fetch(`http://127.0.0.1:${port}/lojas/resumo?periodo=${periodo}`, {
+          headers: { Cookie: `celsius_session=${token}` },
+        });
+        const body = await response.json() as { lojas?: { total: number }; ambientes?: { total: number } };
+        const elapsed = performance.now() - start;
+
+        assert.equal(response.status, 200, JSON.stringify(body));
+        assert.equal(body.lojas?.total, stores);
+        assert.equal(body.ambientes?.total, stores * 3);
+
+        if (iteration > 0) timings.push(elapsed);
+      }
+
+      timings.sort((a, b) => a - b);
+      console.log(`${name}: ${timings.map((value) => `${value.toFixed(0)} ms`).join(', ')}`);
+    }
+
     console.log('Detalhe do ambiente em 30 dias (A1-1, 720 leituras sintéticas):');
 
     const detailUrl = `http://127.0.0.1:${port}/ambientes/A1-1?periodo=30dias`;

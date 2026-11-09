@@ -2,7 +2,9 @@ import { Button } from '../../components/ui/button';
 import { DataNotice } from './components/data-notice';
 import { StoreCard } from './components/store-card';
 import { StoreFiltersPanel } from './components/store-filters';
+import { StoresSummaryBar } from './components/stores-summary';
 import { useStores } from './use-stores';
+import { useStoresSummary } from './use-stores-summary';
 
 export function StoresPage({ onSessionExpired, onSelectEnvironment, revision }: {
   onSessionExpired: () => void;
@@ -10,6 +12,7 @@ export function StoresPage({ onSessionExpired, onSelectEnvironment, revision }: 
   revision: number;
 }) {
   const { filters, search, setSearch, state, updateFilters, setPage, retry } = useStores(onSessionExpired, revision);
+  const summary = useStoresSummary(filters, onSessionExpired, revision);
 
   return (
     <section aria-labelledby="stores-title">
@@ -23,6 +26,8 @@ export function StoresPage({ onSessionExpired, onSelectEnvironment, revision }: 
       </div>
 
       <StoreFiltersPanel filters={filters} search={search} onSearch={setSearch} onChange={updateFilters} />
+
+      {summary.status === 'ready' && <StoresSummaryBar summary={summary.data} />}
 
       <div className="mt-8">
         {state.status === 'loading' && <p role="status" className="rounded-2xl bg-white p-6 text-muted">Carregando lojas...</p>}

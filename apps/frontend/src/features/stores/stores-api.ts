@@ -94,6 +94,50 @@ function isResponse(value: unknown): value is StoresResponse {
     [inicio, fim, referencia].every((date) => typeof date === 'string' && Number.isFinite(Date.parse(date)));
 }
 
+export interface StoresSummary {
+  lojas: { total: number; online: number; offline: number; parcial: number; sem_dados: number };
+  ambientes: { total: number };
+  conforto: { percentage: number | null; coveragePercentage: number | null };
+  periodo: { inicio: string; fim: string; referencia: string };
+}
+
+function count(value: unknown): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 0;
+}
+
+function isSummary(value: unknown): value is StoresSummary {
+  if (!record(value) || !record(value.lojas) || !record(value.ambientes) || !record(value.conforto) || !record(value.periodo)) {
+    return false;
+  }
+
+  const { total, online, offline, parcial, sem_dados: semDados } = value.lojas;
+  const { inicio, fim, referencia } = value.periodo;
+
+  return [total, online, offline, parcial, semDados, value.ambientes.total].every(count) &&
+    percentage(value.conforto.percentage) && percentage(value.conforto.coveragePercentage) &&
+    [inicio, fim, referencia].every((date) => typeof date === 'string' && Number.isFinite(Date.parse(date)));
+}
+
+export async function getStoresSummary(
+  filters: Pick<StoreFilters, 'busca' | 'periodo'>, signal?: AbortSignal,
+): Promise<StoresSummary> {
+  const params = new URLSearchParams({ periodo: filters.periodo });
+  if (filters.busca) params.set('busca', filters.busca);
+
+  const response = await request(`/lojas/resumo?${params}`, { signal });
+  let body: unknown;
+
+  try {
+    body = await response.json();
+  } catch {
+    throw new AuthApiError('A API retornou uma resposta inválida.');
+  }
+
+  if (!isSummary(body)) throw new AuthApiError('A API retornou uma resposta inválida.');
+
+  return body;
+}
+
 export async function getStores(filters: StoreFilters, signal?: AbortSignal): Promise<StoresResponse> {
   const params = new URLSearchParams({
     status: filters.status,
