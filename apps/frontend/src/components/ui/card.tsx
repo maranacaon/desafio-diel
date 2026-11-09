@@ -1,9 +1,14 @@
-import type { ComponentProps } from 'react';
+import type { ComponentPropsWithoutRef } from 'react';
 
-export function Card({ className = '', ...props }: ComponentProps<'section'>) {
+interface CardProps extends ComponentPropsWithoutRef<'section'> {
+  as?: 'section' | 'article' | 'div';
+  padding?: 'default' | 'compact';
+}
+
+export function Card({ as: Element = 'section', padding = 'default', className = '', ...props }: CardProps) {
   return (
-    <section
-      className={`rounded-2xl border border-slate-200 bg-white p-6 shadow-sm ${className}`}
+    <Element
+      className={`rounded-2xl border border-slate-200 bg-white ${padding === 'compact' ? 'p-5' : 'p-6'} shadow-sm ${className}`}
       {...props}
     />
   );

@@ -20,6 +20,11 @@ describe('cartão de loja', () => {
   it('apresenta status, percentual e ausência de dados', () => {
     const markup = renderToStaticMarkup(<StoreCard store={store} onSelectEnvironment={() => {}} />);
 
+    expect(markup).toMatch(/^<article /);
+    expect(markup).toContain('hover:border-brand-cyan');
+    expect(markup).toContain('focus-within:border-brand-cyan');
+    expect(markup).toContain('bg-amber-50');
+    expect(markup).toContain('text-amber-800');
     expect(markup).toContain('Loja teste');
     expect(markup).toContain('Parcial');
     expect(markup).toContain('82,3%');
