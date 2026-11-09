@@ -7,9 +7,10 @@ const filters: StoreFilters = {
 };
 const result = {
   dados: [{
-    id: 'L1', nome: 'Loja', cidade: 'Recife', uf: 'PE', cliente_nome: 'Cliente',
+    id: 'L1', nome: 'Loja', cidade: 'Recife', uf: 'PE', cliente_nome: 'Cliente', fuso_horario: 'America/Recife',
     status: 'online', conforto: { percentage: 80, coveragePercentage: null },
-    ambientes: [{ environmentId: 'A1', nome: 'Sala', status: 'online' }],
+    ambientes: [{ environmentId: 'A1', nome: 'Sala', status: 'online',
+      thermal: { operating: true, state: 'dentro', lastReadingAt: '2026-01-02T00:00:00Z', lastTemperature: 23 } }],
   }],
   paginacao: { pagina: 2, limite: 20, total: 21, paginas: 2 },
   periodo: { inicio: '2026-01-01T00:00:00Z', fim: '2026-01-02T00:00:00Z', referencia: '2026-01-02T00:00:00Z' },
@@ -51,6 +52,14 @@ describe('API de lojas', () => {
 
     await expect(getStores(filters)).rejects.toThrow('Verifique a ingestão de telemetria');
     await expect(getStores(filters)).rejects.toThrow('resposta inválida');
+    await expect(getStores(filters)).rejects.toThrow('resposta inválida');
+  });
+
+  it('rejeita situação térmica inválida', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(json({
+      ...result, dados: [{ ...result.dados[0], ambientes: [{ ...result.dados[0].ambientes[0],
+        thermal: { operating: true, state: 'fora', lastReadingAt: null, lastTemperature: null } }] }],
+    })));
     await expect(getStores(filters)).rejects.toThrow('resposta inválida');
   });
 });

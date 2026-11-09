@@ -57,6 +57,34 @@ test('calcula conforto em horário local, lacunas, status e agregações no banc
     assert.equal(environment.comfort.comfortableSeconds, 90);
     assert.equal(environment.comfort.percentage, 50);
     assert.equal(environment.comfort.coveragePercentage, 5);
+    assert.deepEqual(environment.thermal, {
+      operating: false, state: 'dentro', lastReadingAt: '2026-01-12T13:00:00.000Z', lastTemperature: 22,
+    });
+    const openRef = new Date('2026-01-12T12:59:59Z');
+    const duringHours = await environmentMetrics(pool, 'A1', start, openRef, { ...snapshot, now: openRef });
+    assert.equal(duringHours.thermal.operating, true);
+    assert.equal(duringHours.thermal.state, 'fora');
+    assert.equal(duringHours.thermal.lastTemperature, 20);
+
+    await pool.query(`INSERT INTO reproducao_leituras VALUES
+      ($1, 2, 'D1', '2026-01-12T13:00:00Z', 26),
+      ($1, 3, 'D1', '2026-01-12T13:00:00Z', 25),
+      ($1, 4, 'D1', '2026-01-12T13:13:00Z', 30)`, [replayId]);
+    const ref = new Date('2026-01-12T13:12:00Z');
+    const thermalSnapshot = { ...snapshot, sequence: '2', now: ref };
+    const atLimit = await environmentMetrics(pool, 'A1', start, ref, thermalSnapshot);
+    assert.equal(atLimit.thermal.state, 'fora');
+    assert.equal(atLimit.thermal.lastTemperature, 26);
+    const expiredRef = new Date(ref.getTime() + 1);
+    const expired = await environmentMetrics(pool, 'A1', start, expiredRef, { ...thermalSnapshot, now: expiredRef });
+    assert.equal(expired.thermal.state, 'desconhecido');
+    assert.equal(expired.thermal.lastTemperature, 26);
+    const corrected = await environmentMetrics(pool, 'A1', start, ref, { ...thermalSnapshot, sequence: '4' });
+    assert.equal(corrected.thermal.state, 'dentro');
+    assert.equal(corrected.thermal.lastTemperature, 25);
+    const noReading = await environmentMetrics(pool, 'A3', start, end, snapshot);
+    assert.equal(noReading.thermal.state, 'desconhecido');
+    assert.equal(noReading.thermal.lastReadingAt, null);
 
     const store = await storeMetrics(pool, 'L1', start, end, snapshot);
     assert.deepEqual(store.environments.map((item) => item.status), ['online', 'offline', 'sem_dados']);
@@ -103,6 +131,11 @@ test('calcula conforto em horário local, lacunas, status e agregações no banc
     assert.equal(overnight.comfort.operatingSeconds, 120);
     assert.equal(overnight.comfort.coveredSeconds, 120);
     assert.equal(overnight.comfort.percentage, 100);
+    assert.equal(overnight.thermal.operating, false);
+    const middle = new Date('2026-01-13T03:00:00Z');
+    const openOvernight = await environmentMetrics(pool, 'A3', overnightStart, middle,
+      { id: replayId, sourceId: replayId, sequence: '2', now: middle });
+    assert.equal(openOvernight.thermal.operating, true);
 
     await assert.rejects(environmentMetrics(pool, 'inexistente', start, end, snapshot), /não encontrado/);
     await assert.rejects(aggregateSeries(pool, 'A1', end, start, snapshot), /Período inválido/);

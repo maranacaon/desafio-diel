@@ -79,17 +79,36 @@ test('faz login, filtra lojas e navega pelo histórico do ambiente', async ({ pa
   await expect(page.getByRole('heading', { name: 'Monitoramento da rede' })).toBeVisible();
   await expect(page).toHaveTitle('Celsius 360');
   await expect(page.getByRole('heading', { name: 'Loja Exemplo' })).toBeVisible();
+  const storeCard = page.locator('article').filter({ has: page.getByRole('heading', { name: 'Loja Exemplo' }) });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  const defaultBorder = await storeCard.evaluate((card) => getComputedStyle(card).borderTopColor);
+  const defaultShadow = await storeCard.evaluate((card) => getComputedStyle(card).boxShadow);
+  await storeCard.hover();
+  await expect.poll(() => storeCard.evaluate((card) => getComputedStyle(card).borderTopColor)).not.toBe(defaultBorder);
+  await expect.poll(() => storeCard.evaluate((card) => getComputedStyle(card).boxShadow)).not.toBe(defaultShadow);
+  await page.getByRole('heading', { name: 'Monitoramento da rede' }).hover();
+  await storeCard.locator('summary').focus();
+  await expect.poll(() => storeCard.evaluate((card) => getComputedStyle(card).borderTopColor)).not.toBe(defaultBorder);
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await expect(storeCard.getByText('0 ambientes com temperatura fora do esperado')).toHaveCount(2);
+  await expect(storeCard.getByText('0 ambientes sem leitura recente')).toHaveCount(2);
   await expect(page.getByRole('heading', { name: 'Loja Restrita' })).toHaveCount(0);
   expect((await page.request.get('http://127.0.0.1:3197/ambientes/A2')).status()).toBe(404);
 
   await page.getByLabel('Buscar lojas').fill('inexistente');
   await expect(page.getByText('Nenhuma loja encontrada para os filtros selecionados.')).toBeVisible();
   await page.getByLabel('Buscar lojas').fill('Exemplo');
+  await expect(page.getByRole('button', { name: 'Sala Principal' })).toBeHidden();
+  await page.getByText('Ver ambientes').focus();
+  await page.keyboard.press('Enter');
   await expect(page.getByRole('button', { name: 'Sala Principal' })).toBeVisible();
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('button', { name: 'Sala Principal' })).toBeHidden();
 
   await page.reload();
   await expect(page.getByRole('heading', { name: 'Monitoramento da rede' })).toBeVisible();
   await expect(page).toHaveTitle('Celsius 360');
+  await page.getByText('Ver ambientes').click();
   await page.getByRole('button', { name: 'Sala Principal' }).click();
   await expect(page.getByRole('heading', { name: 'Sala Principal' })).toBeVisible();
   await expect(page.getByText('Dispositivo: D1')).toBeVisible();
@@ -150,11 +169,11 @@ test('atualiza lojas e detalhe ao confirmar novos lotes da reprodução', async 
   await page.getByRole('button', { name: 'Login' }).click();
   await expect(page.getByText('Atualizações da reprodução conectadas')).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Loja Exemplo' })).toBeVisible();
-  const reference = page.getByText('Referência histórica:');
-  const previousReference = await reference.textContent();
+  await expect(page.getByText('0 ambientes com temperatura fora do esperado')).toHaveCount(2);
   await advance();
-  await expect(reference).not.toHaveText(previousReference ?? '', { timeout: 15000 });
+  await expect(page.getByText('1 ambiente com temperatura fora do esperado')).toBeVisible({ timeout: 15000 });
 
+  await page.getByText('Ver ambientes').click();
   await page.getByRole('button', { name: 'Sala Principal' }).click();
   await expect(page.getByRole('heading', { name: 'Sala Principal' })).toBeVisible();
   await page.getByText('Ver leituras em tabela').click();

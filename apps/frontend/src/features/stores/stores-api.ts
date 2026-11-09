@@ -10,9 +10,18 @@ export interface Store {
   cidade: string;
   uf: string;
   cliente_nome: string;
+  fuso_horario: string;
   status: StoreStatus;
   conforto: { percentage: number | null; coveragePercentage: number | null };
-  ambientes: { environmentId: string; nome: string; status: 'online' | 'offline' | 'sem_dados' }[];
+  ambientes: {
+    environmentId: string; nome: string; status: 'online' | 'offline' | 'sem_dados';
+    thermal: {
+      operating: boolean;
+      state: 'dentro' | 'fora' | 'desconhecido';
+      lastReadingAt: string | null;
+      lastTemperature: number | null;
+    };
+  }[];
 }
 
 export interface StoresResponse {
@@ -38,16 +47,36 @@ function percentage(value: unknown): boolean {
   return value === null || (typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 100);
 }
 
+function timeZone(value: unknown): value is string {
+  if (typeof value !== 'string') return false;
+  try {
+    new Intl.DateTimeFormat('pt-BR', { timeZone: value });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function isThermal(value: unknown): boolean {
+  if (!record(value)) return false;
+  const { operating, state, lastReadingAt, lastTemperature } = value;
+  return typeof operating === 'boolean' &&
+    (state === 'dentro' || state === 'fora' || state === 'desconhecido') &&
+    ((lastReadingAt === null && lastTemperature === null && state === 'desconhecido') ||
+      (typeof lastReadingAt === 'string' && Number.isFinite(Date.parse(lastReadingAt)) &&
+        typeof lastTemperature === 'number' && Number.isFinite(lastTemperature)));
+}
+
 function isStore(value: unknown): value is Store {
   if (!record(value) || !record(value.conforto) || !Array.isArray(value.ambientes)) return false;
 
   return typeof value.id === 'string' && typeof value.nome === 'string' &&
     typeof value.cidade === 'string' && typeof value.uf === 'string' &&
-    typeof value.cliente_nome === 'string' &&
+    typeof value.cliente_nome === 'string' && timeZone(value.fuso_horario) &&
     (value.status === 'online' || value.status === 'offline' || value.status === 'sem_dados' || value.status === 'parcial') &&
     percentage(value.conforto.percentage) && percentage(value.conforto.coveragePercentage) &&
     value.ambientes.every((item: unknown) => record(item) && typeof item.environmentId === 'string' && typeof item.nome === 'string' &&
-      (item.status === 'online' || item.status === 'offline' || item.status === 'sem_dados'));
+      (item.status === 'online' || item.status === 'offline' || item.status === 'sem_dados') && isThermal(item.thermal));
 }
 
 function isResponse(value: unknown): value is StoresResponse {

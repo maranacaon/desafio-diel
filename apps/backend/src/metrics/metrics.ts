@@ -16,6 +16,12 @@ export interface EnvironmentMetrics {
   deviceId: string | null;
   status: DeviceStatus;
   lastPacketAt: string | null;
+  thermal: {
+    operating: boolean;
+    state: 'dentro' | 'fora' | 'desconhecido';
+    lastReadingAt: string | null;
+    lastTemperature: number | null;
+  };
   comfort: ComfortSummary;
 }
 
@@ -81,6 +87,11 @@ export async function environmentMetrics(
     operating_seconds: number;
     covered_seconds: number;
     comfortable_seconds: number;
+    operating: boolean;
+    last_reading_at: Date | null;
+    last_temperature: number | null;
+    comfort_min: number;
+    comfort_max: number;
   }>(`
     WITH ambiente AS (
       SELECT a.*, l.fuso_horario, d.dev_id
@@ -107,6 +118,23 @@ export async function environmentMetrics(
       FROM horarios WHERE jsonb_typeof(horario) = 'array'
     ), funcionamento AS (
       SELECT inicio, fim FROM janelas WHERE fim > inicio
+    ), funcionamento_atual AS (
+      SELECT EXISTS (
+        SELECT 1
+        FROM ambiente a
+        CROSS JOIN LATERAL generate_series(
+          (($4::timestamptz AT TIME ZONE a.fuso_horario)::date - 1)::timestamp,
+          ($4::timestamptz AT TIME ZONE a.fuso_horario)::date::timestamp, INTERVAL '1 day'
+        ) AS dia
+        CROSS JOIN LATERAL (
+          SELECT a.horario_funcionamento -> (ARRAY['dom','seg','ter','qua','qui','sex','sab'])[EXTRACT(DOW FROM dia)::int + 1] AS horario
+        ) h
+        WHERE jsonb_typeof(h.horario) = 'array'
+          AND $4::timestamptz >= (dia::date + (h.horario->>0)::time) AT TIME ZONE a.fuso_horario
+          AND $4::timestamptz < (dia::date + (h.horario->>1)::time +
+            CASE WHEN (h.horario->>1)::time <= (h.horario->>0)::time THEN INTERVAL '1 day' ELSE INTERVAL '0' END)
+            AT TIME ZONE a.fuso_horario
+      ) AS operating
     ), intervalos AS (
       SELECT r.temperatura,
         GREATEST(r.ts, f.inicio) AS inicio,
@@ -130,6 +158,11 @@ export async function environmentMetrics(
       FROM intervalos WHERE fim > inicio
     )
     SELECT a.dev_id,
+      (SELECT operating FROM funcionamento_atual) AS operating,
+      ultima.ts AS last_reading_at,
+      ultima.temperatura::double precision AS last_temperature,
+      a.conforto_min_c::double precision AS comfort_min,
+      a.conforto_max_c::double precision AS comfort_max,
       (SELECT max(b.packet_ts) FROM reproducao_pacotes b
        WHERE b.reproducao_id = $5::uuid AND b.sequencia <= $6::bigint
          AND b.dev_id = a.dev_id AND b.packet_ts <= $4::timestamptz) AS last_packet,
@@ -138,6 +171,12 @@ export async function environmentMetrics(
       COALESCE((SELECT sum(segundos) FROM duracoes
         WHERE temperatura >= a.conforto_min_c AND temperatura <= a.conforto_max_c), 0)::double precision AS comfortable_seconds
     FROM ambiente a
+    LEFT JOIN LATERAL (
+      SELECT r.ts, r.temperatura FROM reproducao_leituras r
+      WHERE r.reproducao_id = $5::uuid AND r.sequencia <= $6::bigint
+        AND r.dev_id = a.dev_id AND r.ts <= $4::timestamptz
+      ORDER BY r.ts DESC, r.sequencia DESC LIMIT 1
+    ) ultima ON true
   `, [environmentId, start, end, now, snapshot.sourceId, snapshot.sequence]);
 
   const row = result.rows[0];
@@ -148,6 +187,15 @@ export async function environmentMetrics(
     deviceId: row.dev_id,
     status: deviceStatus(row.last_packet, now),
     lastPacketAt: row.last_packet?.toISOString() ?? null,
+    thermal: {
+      operating: row.operating,
+      state: row.last_reading_at === null || row.last_temperature === null ||
+        now.getTime() - row.last_reading_at.getTime() > 12 * 60 * 1000
+        ? 'desconhecido'
+        : row.last_temperature < row.comfort_min || row.last_temperature > row.comfort_max ? 'fora' : 'dentro',
+      lastReadingAt: row.last_reading_at?.toISOString() ?? null,
+      lastTemperature: row.last_temperature,
+    },
     comfort: summarizeComfort(row.covered_seconds, row.comfortable_seconds, row.operating_seconds),
   };
 }
