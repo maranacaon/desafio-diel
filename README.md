@@ -116,13 +116,13 @@ http://localhost:3000/ambientes/AMB-001?periodo=semana
 http://localhost:3000/ambientes/AMB-001/serie?inicio=2026-02-10T00:00:00Z&fim=2026-02-11T00:00:00Z
 ```
 
-Parâmetros inválidos retornam HTTP 400, ambiente desconhecido retorna 404 e fotografia indisponível retorna 503. As séries não incluem pontos para intervalos vazios. O PostgreSQL é a fonte de verdade tanto do progresso quanto do histórico; o Redis não é usado para calcular as métricas. A listagem filtra o status a partir dos últimos pacotes conhecidos. Para ordenação por nome ou cidade, ordena e pagina as lojas acessíveis antes de calcular as métricas completas da página. Para ordenação por conforto, calcula as métricas de todas as lojas que passaram pelos filtros antes de ordená-las e paginá-las.
+Parâmetros inválidos retornam HTTP 400, ambiente desconhecido retorna 404 e fotografia indisponível retorna 503. As séries não incluem pontos para intervalos vazios. O PostgreSQL é a fonte de verdade tanto do progresso quanto do histórico; o Redis não é usado para calcular as métricas. A listagem filtra o status a partir dos últimos pacotes conhecidos. Para ordenação por nome ou cidade, ordena e pagina as lojas acessíveis antes de calcular as métricas completas da página. Para ordenação por conforto, calcula as métricas de todas as lojas que passaram pelos filtros antes de ordená-las e paginá-las. Em ambos os casos, os ambientes selecionados são calculados numa única consulta ao banco, reutilizando a mesma regra do detalhe.
 
 ### Medição da visão da rede
 
 Com PostgreSQL/TimescaleDB e Redis ativos e `.env` configurado, `npm run benchmark:stores` cria um schema PostgreSQL isolado com dados sintéticos e inicia uma API temporária autenticada em uma porta local aleatória. Ele mede sequencialmente quatro consultas HTTP, com uma chamada de aquecimento e três medições por cenário. Por padrão são 200 lojas, três ambientes por loja e 30 dias com uma leitura por hora por ambiente; todos os dispositivos estão online. `BENCH_STORES` (1 a 1000) e `BENCH_SAMPLES` (1 a 20) podem ser definidos no ambiente para variar a massa e o número de medições. O schema é removido ao término normal, inclusive em caso de erro; uma interrupção abrupta pode deixar um schema `bench_stores_*` que deve ser identificado antes de qualquer limpeza manual.
 
-O benchmark valida o total e tamanho da página, mas usa dados mais esparsos que os sensores reais e não simula usuários simultâneos, SSE, navegador, ingestão concorrente ou variações de hardware e rede. Os tempos são apenas uma referência local, não uma garantia de desempenho em produção. A ordenação por conforto continua exigindo medições e otimização em escala.
+O benchmark valida o total e tamanho da página, mas usa dados mais esparsos que os sensores reais e não simula usuários simultâneos, SSE, navegador, ingestão concorrente ou variações de hardware e rede. Os tempos são apenas uma referência local, não uma garantia de desempenho em produção.
 
 Em uma execução local com a massa padrão, a mediana de três medições após aquecimento foi:
 
@@ -134,6 +134,8 @@ Em uma execução local com a massa padrão, a mediana de três medições após
 | Conforto, 30 dias | 3.213 ms | 3.652 ms |
 
 As medições foram feitas em execuções separadas, sem carga concorrente intencional; a variação do ambiente pode influenciá-las. A última linha evidencia que a ordenação por conforto não foi otimizada nesta etapa.
+
+Uma etapa posterior reuniu os cálculos de ambientes numa consulta. Na mesma massa e máquina, em execuções separadas, a mediana da ordenação por conforto em 30 dias foi de **4.163 ms antes** e **491 ms depois**. Mesmo assim, o cálculo continua abrangendo todas as lojas elegíveis e precisa ser avaliado com dados mais densos e concorrência.
 
 Cada ambiente retornado em `GET /lojas` inclui `thermal`: horário de funcionamento (`operating`), situação térmica (`state`), e data e valor da última leitura válida (`lastReadingAt` e `lastTemperature`). Os cartões contam separadamente os ambientes fora da faixa e com situação desconhecida, em funcionamento e fora do horário.
 
@@ -208,7 +210,7 @@ Os argumentos são tipo, identificador, início, fim e referência, todos os hor
 - **Loja:** somamos tempos confortáveis e cobertos de todos os ambientes antes de dividir. A cobertura considera a soma do tempo de funcionamento dos ambientes.
 - **Série:** médias, mínimos, máximos e contagem em intervalos UTC de 5 minutos para até um dia, 30 minutos para até uma semana e 2 horas para períodos maiores. Não são criados pontos vazios: consumidores devem identificar intervalos ausentes para exibir lacunas.
 
-As consultas incluem somente pacotes e versões até a sequência da fotografia selecionada; um período anterior continua refletindo o que já era conhecido nessa fotografia, não o estado conhecido naquela data. O progresso é publicado por lote, não por linha individual. O cadastro não é versionado: alterações de loja, dispositivo, horários ou limites também afetam consultas de fotografias antigas. A consolidação por loja consulta os ambientes individualmente; consulte as limitações da medição da visão da rede acima.
+As consultas incluem somente pacotes e versões até a sequência da fotografia selecionada; um período anterior continua refletindo o que já era conhecido nessa fotografia, não o estado conhecido naquela data. O progresso é publicado por lote, não por linha individual. O cadastro não é versionado: alterações de loja, dispositivo, horários ou limites também afetam consultas de fotografias antigas. A listagem consulta os ambientes em lote; o comando de métricas por loja ainda os consulta individualmente. Consulte as limitações da medição da visão da rede acima.
 
 Para orientar o limite de 12 minutos, foi feita uma análise do JSONL fornecido, em ordem de chegada, com lotes de 500 pacotes e referência igual ao timestamp do último pacote de cada lote. Para cada fotografia foram selecionadas, por dispositivo cadastrado, as leituras válidas conhecidas até a sequência do lote e até a referência. Nas 362 fotografias e 25 dispositivos (9.050 combinações, independentemente do horário de funcionamento), o percentual de leituras ausentes ou mais antigas que o limite foi: 60 segundos: 75,55%; 180 segundos: 47,62%; 360 segundos: 0,44%; 720 segundos: 0,27%; 900 segundos: 0,27%. A análise inclui o início da reprodução e pacotes atrasados; não mede a precisão da temperatura nem garante os mesmos resultados com outro arquivo ou tamanho de lote. Os 12 minutos são uma escolha para esta demonstração, não uma norma.
 

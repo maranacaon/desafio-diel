@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { test } from 'node:test';
 import { Pool } from 'pg';
-import { aggregateSeries, environmentMetrics, storeMetrics } from './metrics';
+import { aggregateSeries, environmentMetrics, environmentsMetrics, storeMetrics } from './metrics';
 
 test('calcula conforto em horário local, lacunas, status e agregações no banco', async () => {
   const connectionString = process.env.DATABASE_URL;
@@ -83,9 +83,19 @@ test('calcula conforto em horário local, lacunas, status e agregações no banc
     const corrected = await environmentMetrics(pool, 'A1', start, ref, { ...thermalSnapshot, sequence: '4' });
     assert.equal(corrected.thermal.state, 'dentro');
     assert.equal(corrected.thermal.lastTemperature, 25);
+    const versionedBatch = await environmentsMetrics(pool, ['A1', 'A2'], start, ref, thermalSnapshot);
+    assert.equal(versionedBatch[0].thermal.state, 'fora');
+    assert.equal(versionedBatch[0].thermal.lastTemperature, 26);
+    assert.deepEqual(versionedBatch[0], atLimit);
     const noReading = await environmentMetrics(pool, 'A3', start, end, snapshot);
     assert.equal(noReading.thermal.state, 'desconhecido');
     assert.equal(noReading.thermal.lastReadingAt, null);
+    const batch = await environmentsMetrics(pool, ['A2', 'A3', 'A1'], start, end, snapshot);
+    const separate = await Promise.all(['A2', 'A3', 'A1'].map((id) =>
+      environmentMetrics(pool, id, start, end, snapshot)));
+    assert.deepEqual(batch, separate);
+    assert.deepEqual(await environmentsMetrics(pool, [], start, end, snapshot), []);
+    await assert.rejects(environmentsMetrics(pool, ['A1', 'inexistente'], start, end, snapshot), /inexistente/);
 
     const store = await storeMetrics(pool, 'L1', start, end, snapshot);
     assert.deepEqual(store.environments.map((item) => item.status), ['online', 'offline', 'sem_dados']);
@@ -138,6 +148,12 @@ test('calcula conforto em horário local, lacunas, status e agregações no banc
     const openOvernight = await environmentMetrics(pool, 'A3', overnightStart, middle,
       { id: replayId, sourceId: replayId, sequence: '2', now: middle });
     assert.equal(openOvernight.thermal.operating, true);
+    assert.deepEqual(
+      await environmentsMetrics(pool, ['A1', 'A3'], overnightStart, middle,
+        { id: replayId, sourceId: replayId, sequence: '2', now: middle }),
+      await Promise.all(['A1', 'A3'].map((id) => environmentMetrics(pool, id, overnightStart, middle,
+        { id: replayId, sourceId: replayId, sequence: '2', now: middle }))),
+    );
 
     await assert.rejects(environmentMetrics(pool, 'inexistente', start, end, snapshot), /não encontrado/);
     await assert.rejects(aggregateSeries(pool, 'A1', end, start, snapshot), /Período inválido/);

@@ -80,10 +80,18 @@ function validatePeriod(start: Date, end: Date, now: Date): void {
 export async function environmentMetrics(
   pool: Pool | PoolClient, environmentId: string, start: Date, end: Date, snapshot: ReplaySnapshot,
 ): Promise<EnvironmentMetrics> {
+  const metrics = await environmentsMetrics(pool, [environmentId], start, end, snapshot);
+  return metrics[0];
+}
+
+export async function environmentsMetrics(
+  pool: Pool | PoolClient, environmentIds: string[], start: Date, end: Date, snapshot: ReplaySnapshot,
+): Promise<EnvironmentMetrics[]> {
   const { now } = snapshot;
   validatePeriod(start, end, now);
 
   const result = await pool.query<{
+    environment_id: string;
     dev_id: string | null;
     last_packet: Date | null;
     operating_seconds: number;
@@ -95,12 +103,15 @@ export async function environmentMetrics(
     comfort_min: number;
     comfort_max: number;
   }>(`
+    SELECT requested.id AS environment_id, metric.*
+    FROM unnest($1::text[]) WITH ORDINALITY AS requested(id, position)
+    CROSS JOIN LATERAL (
     WITH ambiente AS (
       SELECT a.*, l.fuso_horario, d.dev_id
       FROM ambientes a
       JOIN lojas l ON l.id = a.loja_id
       LEFT JOIN dispositivos d ON d.ambiente_id = a.id
-      WHERE a.id = $1
+      WHERE a.id = requested.id
     ), dias AS (
       SELECT a.*, dia::date AS dia
       FROM ambiente a
@@ -179,13 +190,17 @@ export async function environmentMetrics(
         AND r.dev_id = a.dev_id AND r.ts <= $4::timestamptz
       ORDER BY r.ts DESC, r.sequencia DESC LIMIT 1
     ) ultima ON true
-  `, [environmentId, start, end, now, snapshot.sourceId, snapshot.sequence]);
+    ) metric
+    ORDER BY requested.position
+  `, [environmentIds, start, end, now, snapshot.sourceId, snapshot.sequence]);
 
-  const row = result.rows[0];
-  if (!row) throw new Error(`Ambiente não encontrado: ${environmentId}`);
+  if (result.rows.length !== environmentIds.length) {
+    const found = new Set(result.rows.map((row) => row.environment_id));
+    throw new Error(`Ambiente não encontrado: ${environmentIds.find((id) => !found.has(id))}`);
+  }
 
-  return {
-    environmentId,
+  return result.rows.map((row) => ({
+    environmentId: row.environment_id,
     deviceId: row.dev_id,
     status: deviceStatus(row.last_packet, now),
     lastPacketAt: row.last_packet?.toISOString() ?? null,
@@ -199,7 +214,7 @@ export async function environmentMetrics(
       lastTemperature: row.last_temperature,
     },
     comfort: summarizeComfort(row.covered_seconds, row.comfortable_seconds, row.operating_seconds),
-  };
+  }));
 }
 
 export async function storeMetrics(

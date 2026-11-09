@@ -1,6 +1,6 @@
 import { BadRequestException, Inject, Injectable, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
 import { Pool, PoolClient } from 'pg';
-import { aggregateSeries, DeviceStatus, deviceStatus, environmentMetrics, storeMetrics } from '../metrics/metrics';
+import { aggregateSeries, combineComfort, DeviceStatus, deviceStatus, environmentMetrics, environmentsMetrics } from '../metrics/metrics';
 import { DATABASE } from './tokens';
 import { AuthUser } from '../auth/auth.service';
 import { replaySnapshot } from '../telemetry/replay';
@@ -116,20 +116,30 @@ export class ApiService {
       }).slice(offset, offset + options.limite)
       : eligibleRows;
 
-    const environmentNames = await client.query<{ id: string; nome: string }>(
-      'SELECT id, nome FROM ambientes WHERE loja_id = ANY($1::text[])',
+    const environmentNames = await client.query<{ id: string; nome: string; loja_id: string }>(
+      'SELECT id, nome, loja_id FROM ambientes WHERE loja_id = ANY($1::text[]) ORDER BY id',
       [candidates.map((row) => row.id)],
     );
     const namesById = new Map(environmentNames.rows.map((environment) => [environment.id, environment.nome]));
+    const metrics = await environmentsMetrics(client, environmentNames.rows.map((environment) => environment.id), start, end, snapshot);
+    const storeByEnvironment = new Map(environmentNames.rows.map((environment) => [environment.id, environment.loja_id]));
+    const metricsByStore = new Map<string, typeof metrics>();
+    for (const environment of metrics) {
+      const storeId = storeByEnvironment.get(environment.environmentId);
+      if (storeId === undefined) throw new Error(`Loja do ambiente indisponível: ${environment.environmentId}`);
+      const values = metricsByStore.get(storeId) ?? [];
+      values.push(environment);
+      metricsByStore.set(storeId, values);
+    }
     const stores = [];
 
     for (const row of candidates) {
-      const metrics = await storeMetrics(client, row.id, start, end, snapshot);
+      const environments = metricsByStore.get(row.id) ?? [];
       stores.push({
         ...row,
-        status: storeStatus(metrics.environments.map((environment) => environment.status)),
-        conforto: metrics.comfort,
-        ambientes: metrics.environments.map((environment) => {
+        status: storeStatus(environments.map((environment) => environment.status)),
+        conforto: combineComfort(environments.map((environment) => environment.comfort)),
+        ambientes: environments.map((environment) => {
           const nome = namesById.get(environment.environmentId);
           if (nome === undefined) throw new Error(`Nome do ambiente indisponível: ${environment.environmentId}`);
           return { ...environment, nome };

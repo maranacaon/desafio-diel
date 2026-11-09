@@ -216,10 +216,36 @@ test('API filtra e pagina lojas, serve ambientes e valida solicitações', async
         assert.deepEqual(page.body.dados, all.body.dados.slice(0, 1));
         assert.equal(page.body.paginacao.total, all.body.paginacao.total);
       }
+      await pool.query(`
+        INSERT INTO lojas VALUES
+          ('L4','Vazia','Recife','PE','C1',-8,-34,'America/Recife','{}'),
+          ('L5','Empate','Recife','PE','C1',-8,-34,'America/Recife','{}');
+        INSERT INTO ambientes VALUES ('A5','Sala empate','L5',21,25,'{"seg":["09:00","10:00"]}');
+        INSERT INTO dispositivos VALUES ('D5','A5');
+      `);
+      await pool.query("INSERT INTO reproducao_leituras VALUES ($1, 'D5', '2026-01-12T12:00:00Z', 1, 23)", [replayId]);
       const allStores = await get('/lojas?ordenar=nome');
+      for (const order of ['asc', 'desc']) {
+        const byComfort = await get(`/lojas?ordenar=conforto&ordem=${order}`);
+        const expected = [...allStores.body.dados].sort((a: { id: string; conforto: { percentage: number | null } },
+          b: { id: string; conforto: { percentage: number | null } }) => {
+          const left = a.conforto.percentage;
+          const right = b.conforto.percentage;
+          if (left === null || right === null) return left === right ? a.id.localeCompare(b.id) : left === null ? 1 : -1;
+          return (order === 'asc' ? 1 : -1) * (left - right) || a.id.localeCompare(b.id);
+        });
+        assert.deepEqual(byComfort.body.dados, expected);
+        for (let page = 1; page <= expected.length; page++) {
+          const result = await get(`/lojas?ordenar=conforto&ordem=${order}&pagina=${page}&limite=1`);
+          assert.equal(result.body.paginacao.total, expected.length);
+          assert.deepEqual(result.body.dados, expected.slice(page - 1, page));
+        }
+      }
+      await pool.query("DELETE FROM reproducao_leituras WHERE dev_id = 'D5'; DELETE FROM dispositivos WHERE dev_id = 'D5'; DELETE FROM ambientes WHERE id = 'A5'; DELETE FROM lojas WHERE id IN ('L4', 'L5')");
+      const statusStores = await get('/lojas?ordenar=nome');
       for (const status of ['online', 'offline', 'parcial', 'sem_dados']) {
         const byStatus = await get(`/lojas?status=${status}&ordenar=nome&limite=1`);
-        const expected = allStores.body.dados.filter((store: { status: string }) => store.status === status);
+        const expected = statusStores.body.dados.filter((store: { status: string }) => store.status === status);
         assert.equal(byStatus.body.paginacao.total, expected.length);
         assert.deepEqual(byStatus.body.dados, expected.slice(0, 1));
         const byStatusAndComfort = await get(`/lojas?status=${status}&ordenar=conforto`);
