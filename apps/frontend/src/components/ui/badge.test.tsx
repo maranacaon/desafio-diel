@@ -16,5 +16,17 @@ describe('Badge', () => {
     expect(markup).toContain('shrink-0');
     expect(markup).toContain('Status');
     expect(markup).not.toContain('bg-indigo-50');
+    expect(markup).not.toContain('data-badge-dot');
+  });
+
+  it.each([
+    ['success', 'bg-emerald-500'],
+    ['danger', 'bg-rose-500'],
+  ] as const)('exibe a bolinha do tom %s sem expô-la a leitores de tela', (tone, color) => {
+    const markup = renderToStaticMarkup(<Badge tone={tone} dot>Status</Badge>);
+
+    expect(markup).toContain('data-badge-dot');
+    expect(markup).toContain(color);
+    expect(markup).toContain('aria-hidden="true"');
   });
 });

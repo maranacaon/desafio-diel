@@ -39,7 +39,7 @@ export function StoreCard({ store, onSelectEnvironment }: { store: Store; onSele
           <p className="mt-2 text-sm text-muted">{store.cidade} · {store.uf}</p>
         </div>
 
-        <Badge tone={status.tone} className="shrink-0">{status.label}</Badge>
+        <Badge tone={status.tone} dot className="shrink-0">{status.label}</Badge>
       </div>
 
       <div className="mt-6 grid grid-cols-2 gap-3 border-t border-slate-100 pt-4">
