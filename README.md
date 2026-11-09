@@ -118,24 +118,34 @@ http://localhost:3000/ambientes/AMB-001/serie?inicio=2026-02-10T00:00:00Z&fim=20
 
 Parâmetros inválidos retornam HTTP 400, ambiente desconhecido retorna 404 e fotografia indisponível retorna 503. As séries não incluem pontos para intervalos vazios. O PostgreSQL é a fonte de verdade tanto do progresso quanto do histórico; o Redis não é usado para calcular as métricas. A listagem filtra o status a partir dos últimos pacotes conhecidos. Para ordenação por nome ou cidade, ordena e pagina as lojas acessíveis antes de calcular as métricas completas da página. Para ordenação por conforto, calcula as métricas de todas as lojas que passaram pelos filtros antes de ordená-las e paginá-las. Em ambos os casos, os ambientes selecionados são calculados numa única consulta ao banco, reutilizando a mesma regra do detalhe.
 
-### Medição da visão da rede
+### Medição de desempenho da rede e do detalhe
 
-Com PostgreSQL/TimescaleDB e Redis ativos e `.env` configurado, `npm run benchmark:stores` cria um schema PostgreSQL isolado com dados sintéticos e inicia uma API temporária autenticada em uma porta local aleatória. Ele mede sequencialmente quatro consultas HTTP, com uma chamada de aquecimento e três medições por cenário. Por padrão são 200 lojas, três ambientes por loja e 30 dias com uma leitura por hora por ambiente; todos os dispositivos estão online. `BENCH_STORES` (1 a 1000) e `BENCH_SAMPLES` (1 a 20) podem ser definidos no ambiente para variar a massa e o número de medições. O schema é removido ao término normal, inclusive em caso de erro; uma interrupção abrupta pode deixar um schema `bench_stores_*` que deve ser identificado antes de qualquer limpeza manual.
+Com PostgreSQL/TimescaleDB e Redis ativos e `.env` configurado, `npm run benchmark:stores` cria um schema PostgreSQL isolado com dados sintéticos e inicia uma API temporária autenticada em uma porta local aleatória. Ele mede as quatro consultas HTTP da visão de rede, os indicadores de um ambiente, sua série de 30 dias e o carregamento sequencial de indicadores mais série (como no fluxo do frontend), com uma chamada de aquecimento e três medições por cenário. Por padrão são 200 lojas, três ambientes por loja e 30 dias com uma leitura por hora por ambiente; todos os dispositivos estão online. `BENCH_STORES` (1 a 1000) e `BENCH_SAMPLES` (1 a 20) podem ser definidos no ambiente para variar a massa e o número de medições. O detalhe é medido para o primeiro ambiente da massa. O schema é removido ao término normal, inclusive em caso de erro; uma interrupção abrupta pode deixar um schema `bench_stores_*` que deve ser identificado antes de qualquer limpeza manual.
 
 O benchmark valida o total e tamanho da página, mas usa dados mais esparsos que os sensores reais e não simula usuários simultâneos, SSE, navegador, ingestão concorrente ou variações de hardware e rede. Os tempos são apenas uma referência local, não uma garantia de desempenho em produção.
 
-Em uma execução local com a massa padrão, a mediana de três medições após aquecimento foi:
+Na execução mais recente, com a massa padrão, a mediana de três medições após aquecimento foi:
 
-| Cenário | Antes | Depois |
+| Cenário | Mediana |
 | --- | ---: | ---: |
-| Nome, último dia | 3.900 ms | 260 ms |
-| Cliente, última semana | 1.583 ms | 267 ms |
-| Status online, último dia | 2.263 ms | 263 ms |
-| Conforto, 30 dias | 3.213 ms | 3.652 ms |
+| Nome, último dia | 26 ms |
+| Cliente, última semana | 27 ms |
+| Status online, último dia | 22 ms |
+| Conforto, 30 dias | 453 ms |
 
-As medições foram feitas em execuções separadas, sem carga concorrente intencional; a variação do ambiente pode influenciá-las. A última linha evidencia que a ordenação por conforto não foi otimizada nesta etapa.
+Medições históricas em execuções separadas registraram medianas de 3.900 ms, 1.583 ms, 2.263 ms e 3.213 ms, respectivamente, antes das otimizações da visão da rede. Uma medição intermediária de conforto após a primeira otimização foi de 3.652 ms; a consulta em lote reduziu-a para 491 ms. A variação entre execuções locais pode influenciar esses valores.
 
-Uma etapa posterior reuniu os cálculos de ambientes numa consulta. Na mesma massa e máquina, em execuções separadas, a mediana da ordenação por conforto em 30 dias foi de **4.163 ms antes** e **491 ms depois**. Mesmo assim, o cálculo continua abrangendo todas as lojas elegíveis e precisa ser avaliado com dados mais densos e concorrência.
+O cálculo de conforto ainda abrange todas as lojas elegíveis e precisa ser avaliado com dados mais densos e concorrência.
+
+Na mesma execução mais recente, o detalhe do ambiente A1-1 teve estas medianas:
+
+| Cenário | Mediana |
+| --- | ---: |
+| Indicadores do ambiente | 15 ms |
+| Série agregada de 30 dias (720 leituras sintéticas) | 15 ms |
+| Carregamento sequencial de indicadores e série | 27 ms |
+
+Esses resultados não justificam, por si só, otimizar a consulta do detalhe. O carregamento combinado mede respostas HTTP sequenciais no servidor local, não renderização do navegador. Os dados sintéticos têm uma leitura por hora, contra amostras mais frequentes no arquivo real; o benchmark também não simula usuários simultâneos, SSE, ingestão concorrente ou variações de hardware e rede. Os tempos são referências locais, não uma garantia de desempenho em produção.
 
 Cada ambiente retornado em `GET /lojas` inclui `thermal`: horário de funcionamento (`operating`), situação térmica (`state`), e data e valor da última leitura válida (`lastReadingAt` e `lastTemperature`). Os cartões contam separadamente os ambientes fora da faixa e com situação desconhecida, em funcionamento e fora do horário.
 
