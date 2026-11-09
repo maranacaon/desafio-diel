@@ -10,13 +10,25 @@ const tones = {
 
 interface BadgeProps extends ComponentProps<'span'> {
   tone?: keyof typeof tones;
+  dot?: boolean;
 }
 
-export function Badge({ tone = 'default', className = '', ...props }: BadgeProps) {
+const dotTones: Record<keyof typeof tones, string> = {
+  default: 'bg-brand-500',
+  success: 'bg-emerald-500',
+  danger: 'bg-rose-500',
+  warning: 'bg-amber-500',
+  neutral: 'bg-slate-400',
+};
+
+export function Badge({ tone = 'default', dot = false, className = '', children, ...props }: BadgeProps) {
   return (
     <span
-      className={`rounded-full px-3 py-1 text-xs font-semibold ${tones[tone]} ${className}`}
+      className={`inline-flex items-center gap-2 rounded-full px-3 py-1 text-xs font-semibold ${tones[tone]} ${className}`}
       {...props}
-    />
+    >
+      {dot && <span aria-hidden="true" data-badge-dot className={`h-2 w-2 rounded-full ${dotTones[tone]}`} />}
+      {children}
+    </span>
   );
 }
