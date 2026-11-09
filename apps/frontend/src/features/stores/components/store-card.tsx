@@ -1,11 +1,13 @@
+import { Badge } from '../../../components/ui/badge';
+import { Card } from '../../../components/ui/card';
 import type { Store, StoreStatus } from '../stores-api';
 
-const statuses: Record<StoreStatus, { label: string; className: string }> = {
-  online: { label: 'Online', className: 'bg-emerald-50 text-emerald-800' },
-  offline: { label: 'Offline', className: 'bg-rose-50 text-rose-800' },
-  parcial: { label: 'Parcial', className: 'bg-amber-50 text-amber-800' },
-  sem_dados: { label: 'Sem dados', className: 'bg-slate-100 text-slate-700' },
-};
+const statuses = {
+  online: { label: 'Online', tone: 'success' },
+  offline: { label: 'Offline', tone: 'danger' },
+  parcial: { label: 'Parcial', tone: 'warning' },
+  sem_dados: { label: 'Sem dados', tone: 'neutral' },
+} satisfies Record<StoreStatus, { label: string; tone: 'success' | 'danger' | 'warning' | 'neutral' }>;
 
 function formatPercentage(value: number | null): string {
   return value === null ? 'Sem dados' : `${new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 1 }).format(value)}%`;
@@ -23,7 +25,7 @@ export function StoreCard({ store, onSelectEnvironment }: { store: Store; onSele
   const stateLabels = { dentro: 'Temperatura dentro do esperado', fora: 'Temperatura fora do esperado', desconhecido: 'Sem leitura recente' };
 
   return (
-    <article className="flex flex-col rounded-2xl border border-slate-200 bg-white p-5 shadow-sm transition-[border-color,box-shadow] duration-200 hover:border-brand-cyan hover:shadow-[0_0_24px_rgba(66,182,205,0.22)] focus-within:border-brand-cyan focus-within:shadow-[0_0_24px_rgba(66,182,205,0.22)] motion-reduce:transition-none">
+    <Card as="article" padding="compact" className="flex flex-col transition-[border-color,box-shadow] duration-200 hover:border-brand-cyan hover:shadow-[0_0_24px_rgba(66,182,205,0.22)] focus-within:border-brand-cyan focus-within:shadow-[0_0_24px_rgba(66,182,205,0.22)] motion-reduce:transition-none">
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
           <p className="text-xs font-medium text-muted">{store.cliente_nome}</p>
@@ -37,7 +39,7 @@ export function StoreCard({ store, onSelectEnvironment }: { store: Store; onSele
           <p className="mt-2 text-sm text-muted">{store.cidade} · {store.uf}</p>
         </div>
 
-        <span className={`shrink-0 rounded-full px-3 py-1 text-xs font-semibold ${status.className}`}>{status.label}</span>
+        <Badge tone={status.tone} className="shrink-0">{status.label}</Badge>
       </div>
 
       <div className="mt-6 grid grid-cols-2 gap-3 border-t border-slate-100 pt-4">
@@ -107,6 +109,6 @@ export function StoreCard({ store, onSelectEnvironment }: { store: Store; onSele
           </ul>
         </details>
       )}
-    </article>
+    </Card>
   );
 }

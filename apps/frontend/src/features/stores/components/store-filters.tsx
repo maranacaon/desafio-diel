@@ -1,3 +1,4 @@
+import { Card } from '../../../components/ui/card';
 import type { Period, Sort, StoreFilters, StoreStatus } from '../stores-api';
 
 interface FiltersProps {
@@ -50,7 +51,7 @@ const sorts: { value: Sort; label: string }[] = [
 
 export function StoreFiltersPanel({ filters, search, onSearch, onChange }: FiltersProps) {
   return (
-    <div className="grid gap-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:grid-cols-2 lg:grid-cols-[minmax(12rem,2fr)_1fr_1fr_1fr_1fr]">
+    <Card as="div" padding="compact" className="grid gap-4 sm:grid-cols-2 lg:grid-cols-[minmax(12rem,2fr)_1fr_1fr_1fr_1fr]">
       <label className="flex flex-col gap-1.5 text-xs font-semibold text-muted">
         Buscar lojas
         <input type="search" value={search} maxLength={200} onChange={(event) => onSearch(event.target.value)}
@@ -62,6 +63,6 @@ export function StoreFiltersPanel({ filters, search, onSearch, onChange }: Filte
       <FilterSelect label="Ordem" value={filters.ordem} options={[
         { value: 'asc', label: 'Crescente' }, { value: 'desc', label: 'Decrescente' },
       ]} onChange={(ordem) => onChange({ ordem })} />
-    </div>
+    </Card>
   );
 }
