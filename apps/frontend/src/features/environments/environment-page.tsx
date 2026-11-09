@@ -1,6 +1,7 @@
 import { Badge } from '../../components/ui/badge';
 import { Button } from '../../components/ui/button';
 import { Card } from '../../components/ui/card';
+import { ChipGroup } from '../../components/ui/chip-group';
 import type { Period } from '../stores/stores-api';
 import { TemperatureChart } from './components/temperature-chart';
 import { useEnvironment } from './use-environment';
@@ -46,18 +47,16 @@ export function EnvironmentPage({ id, onBack, onSessionExpired, revision }: {
 
               <h1 id="environment-title" className="mt-2 text-3xl font-semibold text-brand-950">{state.data.detail.ambiente.nome}</h1>
 
+              <div aria-hidden="true" className="mt-3 h-0.5 w-12 rounded-full bg-brand-cyan" />
+
               <p className="mt-2 text-sm text-muted">Dispositivo: {state.data.detail.ambiente.dev_id ?? 'Não vinculado'}</p>
             </div>
 
-            <label className="flex flex-col gap-1.5 text-xs font-semibold text-muted">
-              Período
-              <select value={period} onChange={(event) => {
-                const selected = periods.find((item) => item.value === event.target.value);
-                if (selected) setPeriod(selected.value);
-              }} className="h-11 rounded-lg border border-slate-200 bg-white px-3 text-sm text-ink focus:outline-2 focus:outline-brand-500">
-                {periods.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}
-              </select>
-            </label>
+            <div>
+              <p className="mb-2 text-xs font-semibold text-muted">Período</p>
+
+              <ChipGroup label="Período" value={period} options={periods} onChange={setPeriod} />
+            </div>
           </div>
 
           <p className="mt-5 text-xs leading-5 text-muted">

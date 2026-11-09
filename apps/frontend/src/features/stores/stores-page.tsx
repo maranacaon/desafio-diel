@@ -16,6 +16,7 @@ export function StoresPage({ onSessionExpired, onSelectEnvironment, revision }: 
       <div className="mb-7">
         <p className="mb-2 text-sm font-semibold text-brand-700">Visão geral</p>
         <h1 id="stores-title" className="text-3xl font-semibold tracking-tight text-brand-950 sm:text-4xl">Monitoramento da <span className="text-brand-500">rede</span></h1>
+        <div aria-hidden="true" className="mt-3 h-0.5 w-12 rounded-full bg-brand-cyan" />
         <p className="mt-3 max-w-2xl text-sm leading-6 text-muted sm:text-base">
           Acompanhe o status e o conforto térmico das lojas disponíveis para seu perfil.
         </p>
