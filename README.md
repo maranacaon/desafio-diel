@@ -103,7 +103,7 @@ A rota de série aceita `reproducao` e `sequencia` em conjunto para consultar a 
 
 - `cliente`: ID exato do cliente; `busca`: parte do nome da loja, cidade ou cliente, sem distinguir maiúsculas.
 - `status`: `online`, `offline`, `sem_dados`, `parcial` ou `todos` (padrão). Loja `online` tem todos os ambientes online; `offline` tem ao menos um offline; `sem_dados` não tem ambientes ou nenhum tem dados; `parcial` combina ambientes online e sem dados.
-- `ordenar`: `nome` (padrão), `cidade` ou `conforto`; `ordem`: `asc` (padrão) ou `desc`. Conforto sem dados fica no final.
+- `ordenar`: `nome` (padrão), `cidade` ou `conforto` (percentual entre leituras válidas); `ordem`: `asc` (padrão) ou `desc`. Conforto sem dados fica no final.
 - `pagina` (padrão 1) e `limite` (padrão 20, máximo 100). A resposta contém `dados` e `paginacao` com `pagina`, `limite`, `total` e `paginas`.
 
 Exemplos:
@@ -116,7 +116,9 @@ http://localhost:3000/ambientes/AMB-001/serie?inicio=2026-02-10T00:00:00Z&fim=20
 
 Parâmetros inválidos retornam HTTP 400, ambiente desconhecido retorna 404 e fotografia indisponível retorna 503. As séries não incluem pontos para intervalos vazios. O PostgreSQL é a fonte de verdade tanto do progresso quanto do histórico; o Redis não é usado para calcular as métricas. A listagem calcula métricas de todas as lojas candidatas antes de filtrar status e paginar, para manter o resultado correto; essa abordagem ainda precisa de otimização e testes de carga para centenas de lojas.
 
-Ainda faltam a contagem de ambientes atualmente fora da faixa e documentação OpenAPI.
+Cada ambiente retornado em `GET /lojas` inclui `thermal`: horário de funcionamento (`operating`), situação térmica (`state`), e data e valor da última leitura válida (`lastReadingAt` e `lastTemperature`). Os cartões contam separadamente os ambientes fora da faixa e com situação desconhecida, em funcionamento e fora do horário.
+
+Ainda falta documentação OpenAPI.
 
 ### Atualizações da reprodução
 
@@ -181,11 +183,15 @@ npm run metrics -- loja LOJA-RJ-001 2026-02-10T02:59:56Z 2026-02-11T02:59:56Z 20
 Os argumentos são tipo, identificador, início, fim e referência, todos os horários em ISO 8601 com fuso explícito. A referência informada deve coincidir com a do último lote da reprodução atual. O período é `[início, fim)` e o fim não pode superar a referência. A consulta de ambiente retorna também uma série agregada em JSON; a de loja consolida os ambientes cadastrados.
 
 - **Status:** `sem_dados` se não há pacote até a referência; `online` se o último pacote tem até 15 minutos de idade, inclusive; caso contrário, `offline`. O status do ambiente é o do seu dispositivo. A regra usa o horário de envio do pacote bruto, não se a última temperatura é válida.
-- **Conforto:** a faixa mínima e máxima é inclusiva. Cada leitura tratada representa até 60 segundos, ou até a próxima leitura, o que vier primeiro. Apenas as interseções com o horário de funcionamento do ambiente, no fuso da loja, contam. Tempos sem leitura são lacunas: conforto é tempo na faixa dividido pelo tempo coberto, e cobertura é tempo coberto dividido pelo tempo de funcionamento. Sem denominador, o percentual é `null`.
+- **Situação térmica atual:** usa a última leitura válida conhecida na fotografia, anterior ou igual à referência. Uma leitura de até 12 minutos, inclusive, é comparada com os limites inclusivos da faixa: `dentro` ou `fora`; sem leitura ou com leitura mais antiga, a situação é `desconhecido`. A última leitura e seu horário continuam disponíveis mesmo desatualizados. Leituras espúrias não são usadas. Pacotes e correções posteriores à sequência da fotografia não são considerados.
+- **Horário atual:** o ambiente está em funcionamento quando a referência pertence ao intervalo cadastrado, incluindo o início e excluindo o fim, no fuso da loja. Horários que atravessam a meia-noite são considerados; sem horário cadastrado no dia, o ambiente é considerado fora do horário. A situação térmica é exibida em ambos os casos. Ela não indica se o ar-condicionado está ligado.
+- **Conforto:** a faixa mínima e máxima é inclusiva. Cada leitura tratada representa até 60 segundos, ou até a próxima leitura, o que vier primeiro. Apenas as interseções com o horário de funcionamento do ambiente, no fuso da loja, contam. Tempos sem leitura são lacunas: `percentage` é tempo na faixa dividido pelo tempo coberto; `coveragePercentage` é tempo coberto dividido pelo tempo de funcionamento; e `operatingComfortPercentage` é tempo na faixa dividido pelo tempo de funcionamento. Este último mostra a parcela comprovadamente confortável, sem afirmar que as lacunas são desconfortáveis. Sem tempo de funcionamento, os percentuais são `null`; sem tempo coberto, conforto nas leituras e parcela comprovadamente confortável são `null`, e a cobertura é zero se houver funcionamento.
 - **Loja:** somamos tempos confortáveis e cobertos de todos os ambientes antes de dividir. A cobertura considera a soma do tempo de funcionamento dos ambientes.
 - **Série:** médias, mínimos, máximos e contagem em intervalos UTC de 5 minutos para até um dia, 30 minutos para até uma semana e 2 horas para períodos maiores. Não são criados pontos vazios: consumidores devem identificar intervalos ausentes para exibir lacunas.
 
 As consultas incluem somente pacotes e versões até a sequência da fotografia selecionada; um período anterior continua refletindo o que já era conhecido nessa fotografia, não o estado conhecido naquela data. O progresso é publicado por lote, não por linha individual. O cadastro não é versionado: alterações de loja, dispositivo, horários ou limites também afetam consultas de fotografias antigas. A consolidação por loja consulta os ambientes individualmente e ainda não foi testada para centenas de lojas.
+
+Para orientar o limite de 12 minutos, foi feita uma análise do JSONL fornecido, em ordem de chegada, com lotes de 500 pacotes e referência igual ao timestamp do último pacote de cada lote. Para cada fotografia foram selecionadas, por dispositivo cadastrado, as leituras válidas conhecidas até a sequência do lote e até a referência. Nas 362 fotografias e 25 dispositivos (9.050 combinações, independentemente do horário de funcionamento), o percentual de leituras ausentes ou mais antigas que o limite foi: 60 segundos: 75,55%; 180 segundos: 47,62%; 360 segundos: 0,44%; 720 segundos: 0,27%; 900 segundos: 0,27%. A análise inclui o início da reprodução e pacotes atrasados; não mede a precisão da temperatura nem garante os mesmos resultados com outro arquivo ou tamanho de lote. Os 12 minutos são uma escolha para esta demonstração, não uma norma.
 
 ## Modelagem de dados
 

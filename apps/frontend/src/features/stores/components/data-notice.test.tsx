@@ -8,7 +8,10 @@ describe('aviso sobre os dados', () => {
 
     expect(markup).toContain('data-icon="circle-info"');
     expect(markup).toContain('aria-hidden="true"');
-    expect(markup).toContain('Conforto considera o tempo com leituras válidas');
-    expect(markup).toContain('Os dados vêm de uma reprodução histórica, não de sensores ao vivo.');
+    expect(markup).toContain('a porcentagem do tempo com leituras válidas em que a temperatura esteve dentro da faixa esperada');
+    expect(markup).toContain('A cobertura indica quanto desse horário possui leituras válidas.');
+    expect(markup).toContain('Períodos sem leituras não são classificados como confortáveis ou desconfortáveis.');
+    expect(markup).toContain('A situação atual usa a última leitura válida de até 12 minutos');
+    expect(markup).toContain('Aberto e fechado referem-se ao horário de funcionamento de cada ambiente.');
   });
 });

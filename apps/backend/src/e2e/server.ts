@@ -60,6 +60,7 @@ async function main(): Promise<void> {
       ($1, 2, 'D2', '2026-01-12T12:30:00Z')`, [replayId]);
     await pool.query(`INSERT INTO reproducao_leituras VALUES
       ($1, 'D1', '2026-01-12T12:00:00Z', 1, 23),
+      ($1, 'D1', '2026-01-12T12:59:00Z', 2, 22),
       ($1, 'D2', '2026-01-12T12:00:00Z', 2, 28)`, [replayId]);
     const password = await hashPassword('senha-e2e-exemplo');
     await pool.query(`INSERT INTO usuarios VALUES
@@ -92,9 +93,10 @@ async function main(): Promise<void> {
               );
               const sequence = Number(last.rows[0].sequence) + 1;
               if (sequence < 3 || sequence > 5) throw new Error('Lote E2E inesperado.');
-              const minute = String((sequence - 2) * 5).padStart(2, '0');
-              const timestamp = `2026-01-12T12:${minute}:00Z`;
-              const reference = `2026-01-12T13:0${sequence - 2}:00Z`;
+              const minute = String((sequence - 3) * 5).padStart(2, '0');
+              const referenceMinute = String((sequence - 3) * 5 + 1).padStart(2, '0');
+              const reference = `2026-01-12T13:${referenceMinute}:00Z`;
+              const timestamp = `2026-01-12T13:${minute}:30Z`;
               await client.query('INSERT INTO reproducao_pacotes VALUES ($1, $2, $3, $4)', [replayId, sequence, 'D1', timestamp]);
               await client.query('INSERT INTO reproducao_leituras VALUES ($1, $2, $3, $4, $5)', [replayId, 'D1', timestamp, sequence, sequence + 23]);
               await client.query('INSERT INTO reproducao_lotes VALUES ($1, $2, $3)', [replayId, sequence, reference]);

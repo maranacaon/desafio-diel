@@ -38,8 +38,12 @@ export function StoresPage({ onSessionExpired, onSelectEnvironment, revision }: 
                 <h2 className="text-lg font-semibold text-brand-950">Lojas</h2>
                 <p className="mt-1 text-sm text-muted">{state.data.paginacao.total} resultado(s)</p>
               </div>
+
               <p className="text-xs text-muted">
-                Referência histórica: {new Intl.DateTimeFormat('pt-BR', { dateStyle: 'short', timeStyle: 'short' }).format(new Date(state.data.periodo.referencia))}
+                Referência da reprodução (UTC):{' '}
+                <time dateTime={state.data.periodo.referencia}>
+                  {new Intl.DateTimeFormat('pt-BR', { timeZone: 'UTC', dateStyle: 'short', timeStyle: 'medium' }).format(new Date(state.data.periodo.referencia))}
+                </time>
               </p>
             </div>
             <DataNotice />
@@ -47,7 +51,7 @@ export function StoresPage({ onSessionExpired, onSelectEnvironment, revision }: 
             {state.data.dados.length === 0 ? (
               <p className="rounded-2xl border border-slate-200 bg-white p-6 text-sm text-muted">Nenhuma loja encontrada para os filtros selecionados.</p>
             ) : (
-              <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+              <div className="grid items-start gap-4 md:grid-cols-2 xl:grid-cols-3">
                 {state.data.dados.map((store) => <StoreCard key={store.id} store={store} onSelectEnvironment={onSelectEnvironment} />)}
               </div>
             )}

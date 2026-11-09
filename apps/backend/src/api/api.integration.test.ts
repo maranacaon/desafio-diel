@@ -195,11 +195,21 @@ test('API filtra e pagina lojas, serve ambientes e valida solicitações', async
       assert.equal(first.body.dados[0].id, 'L3');
       assert.equal(first.body.dados[0].status, 'sem_dados');
       assert.equal(first.body.dados[0].ambientes[0].nome, 'Sala sem dispositivo');
+      assert.equal(first.body.dados[0].ambientes[0].thermal.state, 'desconhecido');
+      assert.equal(first.body.dados[0].ambientes[0].thermal.lastReadingAt, null);
 
       const filtered = await get('/lojas?cliente=C1&busca=recife&status=online');
       assert.equal(filtered.body.paginacao.total, 1);
       assert.equal(filtered.body.dados[0].id, 'L1');
       assert.equal(filtered.body.dados[0].conforto.percentage, 100);
+      assert.equal(filtered.body.dados[0].conforto.operatingComfortPercentage, 60 / 3600 * 100);
+      assert.equal(filtered.body.dados[0].ambientes[0].thermal.state, 'desconhecido');
+      await pool.query("INSERT INTO reproducao_leituras VALUES ($1, 'D1', '2026-01-12T12:59:00Z', 2, 26)", [replayId]);
+      const recent = await get('/lojas?busca=alfa');
+      assert.deepEqual(recent.body.dados[0].ambientes[0].thermal, {
+        operating: false, state: 'fora', lastReadingAt: '2026-01-12T12:59:00.000Z', lastTemperature: 26,
+      });
+      await pool.query("DELETE FROM reproducao_leituras WHERE reproducao_id = $1 AND dev_id = 'D1' AND ts = '2026-01-12T12:59:00Z'", [replayId]);
       assert.equal((await get('/lojas?status=offline')).body.dados[0].id, 'L2');
       assert.equal((await get('/lojas?limite=101')).status, 400);
       assert.equal((await get('/lojas?status=incorreto')).status, 400);
@@ -210,6 +220,7 @@ test('API filtra e pagina lojas, serve ambientes e valida solicitações', async
       assert.equal(detail.status, 200);
       assert.equal(detail.body.ambiente.dev_id, 'D1');
       assert.equal(detail.body.indicadores.status, 'online');
+      assert.equal(detail.body.indicadores.comfort.operatingComfortPercentage, 60 / 3600 * 100);
       assert.equal(detail.body.periodo.referencia, '2026-01-12T13:00:00.000Z');
 
       const series = await get('/ambientes/A1/serie?periodo=semana');

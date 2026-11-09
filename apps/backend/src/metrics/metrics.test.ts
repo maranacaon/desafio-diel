@@ -18,7 +18,12 @@ test('conforto usa tempo coberto e consolidação ponderada', () => {
   assert.equal(first.percentage, 100);
   assert.equal(store.percentage, 25);
   assert.equal(store.coveragePercentage, 50);
+  assert.equal(first.operatingComfortPercentage, 50);
+  assert.equal(store.operatingComfortPercentage, 12.5);
+  assert.equal(summarizeComfort(60, 0, 120).operatingComfortPercentage, 0);
   assert.equal(summarizeComfort(0, 0, 100).percentage, null);
+  assert.equal(summarizeComfort(0, 0, 100).operatingComfortPercentage, null);
   assert.equal(summarizeComfort(0, 0, 0).coveragePercentage, null);
+  assert.equal(summarizeComfort(0, 0, 0).operatingComfortPercentage, null);
   assert.throws(() => summarizeComfort(20, 21, 100));
 });

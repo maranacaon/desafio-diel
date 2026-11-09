@@ -45,7 +45,7 @@ const periods: { value: Period; label: string }[] = [
 const sorts: { value: Sort; label: string }[] = [
   { value: 'nome', label: 'Nome' },
   { value: 'cidade', label: 'Cidade' },
-  { value: 'conforto', label: 'Conforto' },
+  { value: 'conforto', label: 'Conforto nas leituras válidas' },
 ];
 
 export function StoreFiltersPanel({ filters, search, onSearch, onChange }: FiltersProps) {
