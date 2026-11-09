@@ -198,6 +198,48 @@ test('API filtra e pagina lojas, serve ambientes e valida solicitações', async
       assert.equal(first.body.dados[0].ambientes[0].thermal.state, 'desconhecido');
       assert.equal(first.body.dados[0].ambientes[0].thermal.lastReadingAt, null);
 
+      const allByCity = await get('/lojas?ordenar=cidade&ordem=desc');
+      const secondByCity = await get('/lojas?ordenar=cidade&ordem=desc&pagina=2&limite=1');
+      assert.deepEqual(secondByCity.body.dados, [allByCity.body.dados[1]]);
+      assert.equal(secondByCity.body.paginacao.total, 3);
+      const emptyPage = await get('/lojas?pagina=4&limite=1');
+      assert.equal(emptyPage.body.paginacao.total, 3);
+      assert.deepEqual(emptyPage.body.dados, []);
+      const unfiltered = await get('/lojas?cliente=C1&busca=recife&limite=1');
+      assert.equal(unfiltered.body.paginacao.total, 2);
+      assert.equal(unfiltered.body.dados[0].id, 'L1');
+      for (const query of ['ordenar=nome&ordem=asc', 'ordenar=nome&ordem=desc',
+        'ordenar=cidade&ordem=asc', 'ordenar=cidade&ordem=desc',
+        'ordenar=conforto&ordem=desc', 'status=offline']) {
+        const all = await get(`/lojas?${query}`);
+        const page = await get(`/lojas?${query}&pagina=1&limite=1`);
+        assert.deepEqual(page.body.dados, all.body.dados.slice(0, 1));
+        assert.equal(page.body.paginacao.total, all.body.paginacao.total);
+      }
+      const allStores = await get('/lojas?ordenar=nome');
+      for (const status of ['online', 'offline', 'parcial', 'sem_dados']) {
+        const byStatus = await get(`/lojas?status=${status}&ordenar=nome&limite=1`);
+        const expected = allStores.body.dados.filter((store: { status: string }) => store.status === status);
+        assert.equal(byStatus.body.paginacao.total, expected.length);
+        assert.deepEqual(byStatus.body.dados, expected.slice(0, 1));
+        const byStatusAndComfort = await get(`/lojas?status=${status}&ordenar=conforto`);
+        assert.equal(byStatusAndComfort.body.paginacao.total, expected.length);
+        assert.deepEqual(byStatusAndComfort.body.dados.map((store: { id: string }) => store.id).sort(),
+          expected.map((store: { id: string }) => store.id).sort());
+      }
+      await pool.query(`
+        INSERT INTO ambientes VALUES ('A4', 'Sem dispositivo', 'L1', 21, 25, '{}');
+        INSERT INTO lojas VALUES ('L4','Vazia','Recife','PE','C1',-8,-34,'America/Recife','{}');
+      `);
+      const partial = await get('/lojas?status=parcial');
+      assert.deepEqual(partial.body.dados.map((store: { id: string }) => store.id), ['L1']);
+      const withoutData = await get('/lojas?status=sem_dados');
+      assert.deepEqual(withoutData.body.dados.map((store: { id: string }) => store.id).sort(), ['L3', 'L4']);
+      await pool.query("DELETE FROM ambientes WHERE id = 'A4'; DELETE FROM lojas WHERE id = 'L4'");
+      await pool.query("INSERT INTO reproducao_pacotes VALUES ($1, 3, 'D2', '2026-01-12T12:59:00Z')", [replayId]);
+      assert.equal((await get('/lojas?status=offline')).body.dados[0].id, 'L2');
+      await pool.query('DELETE FROM reproducao_pacotes WHERE reproducao_id = $1 AND sequencia = 3', [replayId]);
+
       const filtered = await get('/lojas?cliente=C1&busca=recife&status=online');
       assert.equal(filtered.body.paginacao.total, 1);
       assert.equal(filtered.body.dados[0].id, 'L1');

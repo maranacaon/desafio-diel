@@ -1,6 +1,6 @@
 import { BadRequestException, Inject, Injectable, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
 import { Pool, PoolClient } from 'pg';
-import { aggregateSeries, DeviceStatus, environmentMetrics, storeMetrics } from '../metrics/metrics';
+import { aggregateSeries, DeviceStatus, deviceStatus, environmentMetrics, storeMetrics } from '../metrics/metrics';
 import { DATABASE } from './tokens';
 import { AuthUser } from '../auth/auth.service';
 import { replaySnapshot } from '../telemetry/replay';
@@ -32,6 +32,13 @@ interface StoreRow {
   longitude: number;
   fuso_horario: string;
   horario_funcionamento: unknown;
+}
+
+function storeStatus(statuses: DeviceStatus[]): StoreStatus {
+  if (!statuses.length || statuses.every((item) => item === 'sem_dados')) return 'sem_dados';
+  if (statuses.every((item) => item === 'online')) return 'online';
+  if (statuses.some((item) => item === 'offline')) return 'offline';
+  return 'parcial';
 }
 
 @Injectable()
@@ -78,24 +85,49 @@ export class ApiService {
       ORDER BY l.id
     `, [options.cliente ?? null, options.busca ?? null, user.perfil, user.cliente_id, user.id]);
 
+    let eligibleRows = rows.rows;
+    if (options.status !== 'todos' && eligibleRows.length) {
+      const statusRows = await client.query<{ loja_id: string; last_packet: Date | null }>(`
+        SELECT a.loja_id, (
+          SELECT max(b.packet_ts) FROM reproducao_pacotes b
+          WHERE b.reproducao_id = $2::uuid AND b.sequencia <= $3::bigint
+            AND b.dev_id = d.dev_id AND b.packet_ts <= $4::timestamptz
+        ) AS last_packet
+        FROM ambientes a LEFT JOIN dispositivos d ON d.ambiente_id = a.id
+        WHERE a.loja_id = ANY($1::text[])
+      `, [eligibleRows.map((row) => row.id), snapshot.sourceId, snapshot.sequence, snapshot.now]);
+      const statuses = new Map<string, DeviceStatus[]>();
+      for (const row of statusRows.rows) {
+        const values = statuses.get(row.loja_id) ?? [];
+        values.push(deviceStatus(row.last_packet, snapshot.now));
+        statuses.set(row.loja_id, values);
+      }
+      eligibleRows = eligibleRows.filter((row) => storeStatus(statuses.get(row.id) ?? []) === options.status);
+    }
+
+    const paginateBeforeMetrics = options.ordenar !== 'conforto';
+    const offset = (options.pagina - 1) * options.limite;
+    const sign = options.ordem === 'asc' ? 1 : -1;
+    const candidates = paginateBeforeMetrics
+      ? [...eligibleRows].sort((a, b) => {
+        const left = options.ordenar === 'cidade' ? a.cidade : a.nome;
+        const right = options.ordenar === 'cidade' ? b.cidade : b.nome;
+        return sign * left.localeCompare(right, 'pt-BR') || a.id.localeCompare(b.id);
+      }).slice(offset, offset + options.limite)
+      : eligibleRows;
+
     const environmentNames = await client.query<{ id: string; nome: string }>(
       'SELECT id, nome FROM ambientes WHERE loja_id = ANY($1::text[])',
-      [rows.rows.map((row) => row.id)],
+      [candidates.map((row) => row.id)],
     );
     const namesById = new Map(environmentNames.rows.map((environment) => [environment.id, environment.nome]));
     const stores = [];
 
-    for (const row of rows.rows) {
+    for (const row of candidates) {
       const metrics = await storeMetrics(client, row.id, start, end, snapshot);
-      const statuses = metrics.environments.map((environment) => environment.status);
-      let status: StoreStatus = 'parcial';
-      if (!statuses.length || statuses.every((item) => item === 'sem_dados')) status = 'sem_dados';
-      else if (statuses.every((item) => item === 'online')) status = 'online';
-      else if (statuses.some((item) => item === 'offline')) status = 'offline';
-
       stores.push({
         ...row,
-        status,
+        status: storeStatus(metrics.environments.map((environment) => environment.status)),
         conforto: metrics.comfort,
         ambientes: metrics.environments.map((environment) => {
           const nome = namesById.get(environment.environmentId);
@@ -106,7 +138,6 @@ export class ApiService {
     }
 
     const filtered = stores.filter((store) => options.status === 'todos' || store.status === options.status);
-    const sign = options.ordem === 'asc' ? 1 : -1;
     filtered.sort((a, b) => {
       if (options.ordenar === 'conforto') {
         const left = a.conforto.percentage;
@@ -117,10 +148,9 @@ export class ApiService {
       return sign * a[options.ordenar].localeCompare(b[options.ordenar], 'pt-BR') || a.id.localeCompare(b.id);
     });
 
-    const total = filtered.length;
-    const offset = (options.pagina - 1) * options.limite;
+    const total = paginateBeforeMetrics ? eligibleRows.length : filtered.length;
     return {
-      dados: filtered.slice(offset, offset + options.limite),
+      dados: paginateBeforeMetrics ? filtered : filtered.slice(offset, offset + options.limite),
       paginacao: { pagina: options.pagina, limite: options.limite, total, paginas: Math.ceil(total / options.limite) },
       periodo: {
         inicio: start.toISOString(),
