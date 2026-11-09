@@ -44,6 +44,10 @@ test('API filtra e pagina lojas, serve ambientes e valida solicitações', async
       CREATE TABLE sessoes (token_hash text PRIMARY KEY, usuario_id text NOT NULL, expira_em timestamptz NOT NULL);
       CREATE TABLE telemetria_bruta (dev_id text NOT NULL, packet_ts timestamptz NOT NULL);
       CREATE TABLE leituras_tratadas (dev_id text NOT NULL, ts timestamptz NOT NULL, temperatura real NOT NULL);
+      CREATE TABLE temperatura_externa (
+        cidade text NOT NULL, uf char(2) NOT NULL, ts timestamptz NOT NULL, temperatura real NOT NULL,
+        PRIMARY KEY (cidade, uf, ts)
+      );
       INSERT INTO clientes VALUES ('C1','Cliente Um'), ('C2','Cliente Dois');
       INSERT INTO lojas VALUES
         ('L1','Alfa','Recife','PE','C1',-8,-34,'America/Recife','{}'),
@@ -56,6 +60,7 @@ test('API filtra e pagina lojas, serve ambientes e valida solicitações', async
       INSERT INTO dispositivos VALUES ('D1','A1'), ('D2','A2');
       INSERT INTO telemetria_bruta VALUES ('D1','2026-01-12T12:59:00Z'), ('D2','2026-01-12T12:30:00Z');
       INSERT INTO leituras_tratadas VALUES ('D1','2026-01-12T12:00:00Z',23), ('D2','2026-01-12T12:00:00Z',28);
+      INSERT INTO temperatura_externa VALUES ('Recife','PE','2026-01-12T12:00:00Z',29);
       INSERT INTO usuario_lojas VALUES ('U3','L1');
     `);
 
@@ -295,6 +300,9 @@ test('API filtra e pagina lojas, serve ambientes e valida solicitações', async
       assert.equal(series.status, 200);
       assert.equal(series.body.intervalo_minutos, 30);
       assert.equal(series.body.dados[0].average, 23);
+      assert.deepEqual(series.body.temperatura_externa, [
+        { timestamp: '2026-01-12T12:00:00.000Z', temperature: 29 },
+      ]);
       assert.equal(detail.body.periodo.reproducao, replayId);
       assert.equal(detail.body.periodo.sequencia, '2');
 

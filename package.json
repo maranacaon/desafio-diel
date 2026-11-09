@@ -13,6 +13,7 @@
     "db:seed": "npm run db:seed --workspace=@celsius/backend",
     "telemetry:ingest": "npm run telemetry:ingest --workspace=@celsius/backend",
     "telemetry:retention": "npm run telemetry:retention --workspace=@celsius/backend --",
+    "weather:ingest": "npm run weather:ingest --workspace=@celsius/backend",
     "metrics": "npm run metrics --workspace=@celsius/backend --",
     "benchmark:stores": "npm run benchmark:stores --workspace=@celsius/backend",
     "auth:senha": "npm run auth:senha --workspace=@celsius/backend --",

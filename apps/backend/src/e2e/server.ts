@@ -37,6 +37,10 @@ async function main(): Promise<void> {
         perfil text NOT NULL, cliente_id text, senha_hash text);
       CREATE TABLE usuario_lojas (usuario_id text NOT NULL, loja_id text NOT NULL);
       CREATE TABLE sessoes (token_hash text PRIMARY KEY, usuario_id text NOT NULL, expira_em timestamptz NOT NULL);
+      CREATE TABLE temperatura_externa (
+        cidade text NOT NULL, uf char(2) NOT NULL, ts timestamptz NOT NULL, temperatura real NOT NULL,
+        PRIMARY KEY (cidade, uf, ts)
+      );
       INSERT INTO clientes VALUES ('C1','Cliente Exemplo'), ('C2','Outro Cliente');
       INSERT INTO lojas VALUES
         ('L1','Loja Exemplo','Recife','PE','C1',-8,-34,'America/Recife','{}'),
@@ -62,6 +66,7 @@ async function main(): Promise<void> {
       ($1, 'D1', '2026-01-12T12:00:00Z', 1, 23),
       ($1, 'D1', '2026-01-12T12:59:00Z', 2, 22),
       ($1, 'D2', '2026-01-12T12:00:00Z', 2, 28)`, [replayId]);
+    await pool.query("INSERT INTO temperatura_externa VALUES ('Recife','PE','2026-01-12T12:00:00Z',29)");
     const password = await hashPassword('senha-e2e-exemplo');
     await pool.query(`INSERT INTO usuarios VALUES
       ('U1','Usuário de Teste','gestor@example.test','gestor_cliente','C1',$1)`, [password]);

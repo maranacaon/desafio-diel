@@ -10,11 +10,12 @@
     "db:seed": "node --env-file=../../.env -r ts-node/register src/database/seed-cadastro.ts",
     "telemetry:ingest": "node --env-file=../../.env -r ts-node/register src/telemetry/ingest-cli.ts",
     "telemetry:retention": "node --env-file=../../.env -r ts-node/register src/telemetry/retention-cli.ts",
+    "weather:ingest": "node --env-file=../../.env -r ts-node/register src/weather/weather-cli.ts",
     "metrics": "node --env-file=../../.env -r ts-node/register src/metrics/metrics-cli.ts",
     "benchmark:stores": "node --env-file=../../.env -r ts-node/register src/api/stores-benchmark.ts",
     "auth:senha": "node --env-file=../../.env -r ts-node/register src/auth/set-password.ts",
-    "test": "node --test -r ts-node/register src/telemetry/packet.test.ts src/metrics/metrics.test.ts src/auth/read-password.test.ts",
-    "test:integration": "node --env-file=../../.env --test -r ts-node/register src/telemetry/ingest.integration.test.ts src/metrics/metrics.integration.test.ts src/api/api.integration.test.ts"
+    "test": "node --test -r ts-node/register src/telemetry/packet.test.ts src/metrics/metrics.test.ts src/auth/read-password.test.ts src/weather/weather.test.ts",
+    "test:integration": "node --env-file=../../.env --test -r ts-node/register src/telemetry/ingest.integration.test.ts src/metrics/metrics.integration.test.ts src/api/api.integration.test.ts src/weather/weather.integration.test.ts"
   },
   "dependencies": {
     "@nestjs/common": "^11.0.1",

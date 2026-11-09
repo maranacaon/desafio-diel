@@ -117,12 +117,17 @@ test('faz login, filtra lojas e navega pelo histórico do ambiente', async ({ pa
   await expect(page.getByText('Dispositivo: D1')).toBeVisible();
   await expect(page.getByRole('region', { name: 'Sala Principal' }).getByText('Conforto confirmado', { exact: true })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Histórico de temperatura' })).toBeVisible();
+  await expect(page.getByText('Temperatura externa', { exact: true })).toBeVisible();
+  const externalPoint = page.locator('circle.recharts-line-dot[fill="#c2410c"]');
+  await expect(externalPoint).toHaveCount(1);
+  await externalPoint.hover();
+  await expect(page.getByText('29 °C')).toBeVisible();
   await page.getByText('Ver leituras em tabela').click();
   const table = page.getByRole('table', { name: 'Temperaturas agregadas por intervalo' });
   await expect(table).toBeVisible();
   await expect(table.getByRole('cell', { name: '23 °C' })).toHaveCount(3);
   await page.getByRole('region', { name: 'Sala Principal' }).getByLabel('Período').selectOption('semana');
-  await expect(page.getByText('Cada ponto mostra a média das leituras em um intervalo de 30 minutos.')).toBeVisible();
+  await expect(page.getByText('A temperatura interna mostra a média das leituras em intervalos de 30 minutos.')).toBeVisible();
   await page.getByText('Ver leituras em tabela').click();
   await expect(table.getByRole('cell', { name: '23 °C' })).toHaveCount(3);
 
