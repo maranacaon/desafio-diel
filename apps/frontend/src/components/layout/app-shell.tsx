@@ -4,17 +4,28 @@ import dielLogo from '../../assets/diel-logo.svg';
 
 interface AppShellProps {
   children: ReactNode;
+  userName: string;
+  busy: boolean;
+  onSignOut: () => void;
 }
 
-export function AppShell({ children }: AppShellProps) {
+export function AppShell({ children, userName, busy, onSignOut }: AppShellProps) {
   return (
     <div className="min-h-screen bg-surface">
-      <header className="bg-brand-950 text-white">
+      <header className="app-header text-white">
         <div className="mx-auto flex max-w-7xl items-center justify-between gap-6 px-5 py-5 sm:px-8">
           <img src={celsiusLogo} alt="Celsius 360" className="h-7 w-auto" />
-          <span className="text-right text-xs font-medium text-indigo-100 sm:text-sm">
-            Monitoramento inteligente
-          </span>
+          <div className="flex items-center gap-4">
+            <span className="text-xs font-medium text-indigo-100 sm:text-sm">Olá, {userName}</span>
+            <button
+              type="button"
+              onClick={onSignOut}
+              disabled={busy}
+              className="rounded-full border border-white/30 px-4 py-1.5 text-xs font-semibold text-white transition hover:bg-white/10 disabled:opacity-60 sm:text-sm"
+            >
+              {busy ? 'Saindo...' : 'Sair'}
+            </button>
+          </div>
         </div>
       </header>
 

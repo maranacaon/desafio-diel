@@ -45,6 +45,10 @@
   }
 }
 
+.app-header {
+  background: linear-gradient(110deg, #0c0a2e 0%, #17144a 55%, #1f2a6b 100%);
+}
+
 @layer base {
   body {
     @apply m-0 min-w-80 bg-surface font-sans text-ink antialiased;

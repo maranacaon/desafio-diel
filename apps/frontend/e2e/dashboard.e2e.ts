@@ -126,7 +126,7 @@ test('faz login, filtra lojas e navega pelo histórico do ambiente', async ({ pa
   const table = page.getByRole('table', { name: 'Temperaturas agregadas por intervalo' });
   await expect(table).toBeVisible();
   await expect(table.getByRole('cell', { name: '23 °C' })).toHaveCount(3);
-  await page.getByRole('region', { name: 'Sala Principal' }).getByLabel('Período').selectOption('semana');
+  await page.getByRole('region', { name: 'Sala Principal' }).getByRole('radio', { name: 'Últimos 7 dias' }).click();
   await expect(page.getByText('A temperatura interna mostra a média das leituras em intervalos de 30 minutos.')).toBeVisible();
   await page.getByText('Ver leituras em tabela').click();
   await expect(table.getByRole('cell', { name: '23 °C' })).toHaveCount(3);
@@ -146,7 +146,7 @@ test('faz login, filtra lojas e navega pelo histórico do ambiente', async ({ pa
   await page.getByRole('button', { name: 'Login' }).click();
   await expect(page.getByRole('heading', { name: 'Monitoramento da rede' })).toBeVisible();
   await page.context().clearCookies();
-  await page.getByLabel('Período').selectOption('semana');
+  await page.getByRole('radio', { name: 'Últimos 7 dias' }).dispatchEvent('click');
   await expect(page.getByText('Sua sessão expirou. Entre novamente para continuar.')).toBeVisible();
   await expect(page).toHaveTitle('Entrar em Celsius 360');
 });

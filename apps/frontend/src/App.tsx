@@ -41,13 +41,7 @@ export function App() {
   }
 
   return (
-    <AppShell>
-      <div className="mb-6 flex flex-wrap items-center justify-between gap-4">
-        <p className="text-sm text-muted">Olá, {session.user.nome}</p>
-        <Button type="button" onClick={() => { setEnvironmentId(null); void signOut(); }} disabled={busy}>
-          {busy ? 'Saindo...' : 'Sair'}
-        </Button>
-      </div>
+    <AppShell userName={session.user.nome} busy={busy} onSignOut={() => { setEnvironmentId(null); void signOut(); }}>
       {actionError && <p role="alert" className="mb-4 text-sm text-red-700">{actionError}</p>}
       <p role="status" className="mb-4 text-sm text-muted">
         {stream.status === 'connected' ? 'Atualizações da reprodução conectadas' :
