@@ -8,7 +8,7 @@ const filters: StoreFilters = {
 const result = {
   dados: [{
     id: 'L1', nome: 'Loja', cidade: 'Recife', uf: 'PE', cliente_nome: 'Cliente', fuso_horario: 'America/Recife',
-    status: 'online', conforto: { percentage: 80, coveragePercentage: null },
+    status: 'online', conforto: { percentage: 80, coveragePercentage: 50, operatingComfortPercentage: 40 },
     ambientes: [{ environmentId: 'A1', nome: 'Sala', status: 'online',
       thermal: { operating: true, state: 'dentro', lastReadingAt: '2026-01-02T00:00:00Z', lastTemperature: 23 } }],
   }],

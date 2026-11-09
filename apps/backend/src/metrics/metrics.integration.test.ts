@@ -57,6 +57,7 @@ test('calcula conforto em horário local, lacunas, status e agregações no banc
     assert.equal(environment.comfort.comfortableSeconds, 90);
     assert.equal(environment.comfort.percentage, 50);
     assert.equal(environment.comfort.coveragePercentage, 5);
+    assert.equal(environment.comfort.operatingComfortPercentage, 2.5);
     assert.deepEqual(environment.thermal, {
       operating: false, state: 'dentro', lastReadingAt: '2026-01-12T13:00:00.000Z', lastTemperature: 22,
     });
@@ -91,6 +92,7 @@ test('calcula conforto em horário local, lacunas, status e agregações no banc
     assert.equal(store.comfort.operatingSeconds, 10800);
     assert.equal(store.comfort.coveredSeconds, 240);
     assert.equal(store.comfort.percentage, 37.5);
+    assert.equal(store.comfort.operatingComfortPercentage, 90 / 10800 * 100);
 
     const series = await aggregateSeries(pool, 'A1', start, end, snapshot);
     assert.equal(series.length, 2);

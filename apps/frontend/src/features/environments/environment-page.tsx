@@ -63,10 +63,11 @@ export function EnvironmentPage({ id, onBack, onSessionExpired, revision }: {
             {' '}({state.data.detail.ambiente.fuso_horario}).
           </p>
 
-          <div className="mt-6 grid gap-4 sm:grid-cols-3">
+          <div className="mt-6 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
             {[
               ['Status', statusLabels[state.data.detail.indicadores.status]],
-              ['Conforto térmico', percentage(state.data.detail.indicadores.comfort.percentage)],
+              ['Conforto nas leituras válidas', percentage(state.data.detail.indicadores.comfort.percentage)],
+              ['Conforto confirmado', percentage(state.data.detail.indicadores.comfort.operatingComfortPercentage)],
               ['Cobertura dos dados', percentage(state.data.detail.indicadores.comfort.coveragePercentage)],
             ].map(([label, value]) => (
               <div key={label} className="rounded-2xl border border-slate-200 bg-white p-5">
@@ -76,6 +77,11 @@ export function EnvironmentPage({ id, onBack, onSessionExpired, revision }: {
               </div>
             ))}
           </div>
+
+          <p className="mt-3 text-xs leading-5 text-muted">
+            O conforto confirmado é a parte do horário de funcionamento com leituras válidas dentro da faixa.
+            Períodos sem leituras não são classificados como confortáveis ou desconfortáveis; consulte a cobertura.
+          </p>
 
           <div className="mt-6 rounded-2xl border border-slate-200 bg-white p-5 sm:p-6">
             <h2 className="text-lg font-semibold text-brand-950">Histórico de temperatura</h2>

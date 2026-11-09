@@ -42,7 +42,7 @@ export function StoreCard({ store, onSelectEnvironment }: { store: Store; onSele
 
       <div className="mt-6 grid grid-cols-2 gap-3 border-t border-slate-100 pt-4">
         <div>
-          <p className="text-xs text-muted">Conforto térmico</p>
+          <p className="text-xs text-muted">Conforto nas leituras válidas</p>
 
           <p className="mt-1 text-xl font-semibold text-brand-950">{formatPercentage(store.conforto.percentage)}</p>
         </div>
@@ -52,6 +52,12 @@ export function StoreCard({ store, onSelectEnvironment }: { store: Store; onSele
 
           <p className="mt-1 text-xl font-semibold text-brand-950">{formatPercentage(store.conforto.coveragePercentage)}</p>
         </div>
+      </div>
+
+      <div className="mt-4">
+        <p className="text-xs text-muted">Conforto confirmado</p>
+
+        <p className="mt-1 text-xl font-semibold text-brand-950">{formatPercentage(store.conforto.operatingComfortPercentage)}</p>
       </div>
 
       <div className="mt-5 border-t border-slate-100 pt-4">
@@ -86,6 +92,8 @@ export function StoreCard({ store, onSelectEnvironment }: { store: Store; onSele
                 <p className="mt-1 text-xs leading-5 text-muted">
                   {environment.thermal.operating ? 'Aberto' : 'Fechado'} · {stateLabels[environment.thermal.state]}
                 </p>
+
+                <p className="mt-1 text-xs leading-5 text-muted">Dispositivo: {statuses[environment.status].label}</p>
 
                 {environment.thermal.lastReadingAt !== null && environment.thermal.lastTemperature !== null && (
                   <p className="mt-1 text-xs leading-5 text-muted">

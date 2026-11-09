@@ -10,7 +10,7 @@ const period = {
 };
 const detail = {
   ambiente: { id: 'A1', nome: 'Sala', loja_nome: 'Loja', fuso_horario: 'America/Recife', dev_id: 'D1', conforto_min_c: 21, conforto_max_c: 25 },
-  indicadores: { status: 'online', lastPacketAt: null, comfort: { percentage: 80, coveragePercentage: 50 } },
+  indicadores: { status: 'online', lastPacketAt: null, comfort: { percentage: 80, coveragePercentage: 50, operatingComfortPercentage: 40 } },
   periodo: period,
 };
 const series = {

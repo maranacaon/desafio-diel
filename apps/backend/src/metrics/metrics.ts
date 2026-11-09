@@ -9,6 +9,7 @@ export interface ComfortSummary {
   operatingSeconds: number;
   percentage: number | null;
   coveragePercentage: number | null;
+  operatingComfortPercentage: number | null;
 }
 
 export interface EnvironmentMetrics {
@@ -57,6 +58,7 @@ export function summarizeComfort(coveredSeconds: number, comfortableSeconds: num
     operatingSeconds,
     percentage: coveredSeconds > 0 ? comfortableSeconds / coveredSeconds * 100 : null,
     coveragePercentage: operatingSeconds > 0 ? coveredSeconds / operatingSeconds * 100 : null,
+    operatingComfortPercentage: coveredSeconds > 0 ? comfortableSeconds / operatingSeconds * 100 : null,
   };
 }
 

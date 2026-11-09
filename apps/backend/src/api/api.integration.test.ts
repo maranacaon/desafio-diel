@@ -202,6 +202,7 @@ test('API filtra e pagina lojas, serve ambientes e valida solicitações', async
       assert.equal(filtered.body.paginacao.total, 1);
       assert.equal(filtered.body.dados[0].id, 'L1');
       assert.equal(filtered.body.dados[0].conforto.percentage, 100);
+      assert.equal(filtered.body.dados[0].conforto.operatingComfortPercentage, 60 / 3600 * 100);
       assert.equal(filtered.body.dados[0].ambientes[0].thermal.state, 'desconhecido');
       await pool.query("INSERT INTO reproducao_leituras VALUES ($1, 'D1', '2026-01-12T12:59:00Z', 2, 26)", [replayId]);
       const recent = await get('/lojas?busca=alfa');
@@ -219,6 +220,7 @@ test('API filtra e pagina lojas, serve ambientes e valida solicitações', async
       assert.equal(detail.status, 200);
       assert.equal(detail.body.ambiente.dev_id, 'D1');
       assert.equal(detail.body.indicadores.status, 'online');
+      assert.equal(detail.body.indicadores.comfort.operatingComfortPercentage, 60 / 3600 * 100);
       assert.equal(detail.body.periodo.referencia, '2026-01-12T13:00:00.000Z');
 
       const series = await get('/ambientes/A1/serie?periodo=semana');

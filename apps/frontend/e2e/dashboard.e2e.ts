@@ -79,6 +79,7 @@ test('faz login, filtra lojas e navega pelo histórico do ambiente', async ({ pa
   await expect(page.getByRole('heading', { name: 'Monitoramento da rede' })).toBeVisible();
   await expect(page).toHaveTitle('Celsius 360');
   await expect(page.getByRole('heading', { name: 'Loja Exemplo' })).toBeVisible();
+  await expect(page.getByText('Referência da reprodução (UTC):')).toContainText('12/01/2026, 13:00:00');
   const storeCard = page.locator('article').filter({ has: page.getByRole('heading', { name: 'Loja Exemplo' }) });
   await page.emulateMedia({ reducedMotion: 'reduce' });
   const defaultBorder = await storeCard.evaluate((card) => getComputedStyle(card).borderTopColor);
@@ -102,6 +103,8 @@ test('faz login, filtra lojas e navega pelo histórico do ambiente', async ({ pa
   await page.getByText('Ver ambientes').focus();
   await page.keyboard.press('Enter');
   await expect(page.getByRole('button', { name: 'Sala Principal' })).toBeVisible();
+  await expect(page.getByText('Dispositivo: Online')).toBeVisible();
+  await expect(storeCard.getByText('Conforto confirmado')).toBeVisible();
   await page.keyboard.press('Enter');
   await expect(page.getByRole('button', { name: 'Sala Principal' })).toBeHidden();
 
@@ -112,6 +115,7 @@ test('faz login, filtra lojas e navega pelo histórico do ambiente', async ({ pa
   await page.getByRole('button', { name: 'Sala Principal' }).click();
   await expect(page.getByRole('heading', { name: 'Sala Principal' })).toBeVisible();
   await expect(page.getByText('Dispositivo: D1')).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Sala Principal' }).getByText('Conforto confirmado', { exact: true })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Histórico de temperatura' })).toBeVisible();
   await page.getByText('Ver leituras em tabela').click();
   const table = page.getByRole('table', { name: 'Temperaturas agregadas por intervalo' });

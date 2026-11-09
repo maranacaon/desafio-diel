@@ -12,7 +12,7 @@ export interface Store {
   cliente_nome: string;
   fuso_horario: string;
   status: StoreStatus;
-  conforto: { percentage: number | null; coveragePercentage: number | null };
+  conforto: { percentage: number | null; coveragePercentage: number | null; operatingComfortPercentage: number | null };
   ambientes: {
     environmentId: string; nome: string; status: 'online' | 'offline' | 'sem_dados';
     thermal: {
@@ -75,6 +75,7 @@ function isStore(value: unknown): value is Store {
     typeof value.cliente_nome === 'string' && timeZone(value.fuso_horario) &&
     (value.status === 'online' || value.status === 'offline' || value.status === 'sem_dados' || value.status === 'parcial') &&
     percentage(value.conforto.percentage) && percentage(value.conforto.coveragePercentage) &&
+    percentage(value.conforto.operatingComfortPercentage) &&
     value.ambientes.every((item: unknown) => record(item) && typeof item.environmentId === 'string' && typeof item.nome === 'string' &&
       (item.status === 'online' || item.status === 'offline' || item.status === 'sem_dados') && isThermal(item.thermal));
 }

@@ -8,7 +8,7 @@ export interface EnvironmentDetail {
   };
   indicadores: {
     status: 'online' | 'offline' | 'sem_dados'; lastPacketAt: string | null;
-    comfort: { percentage: number | null; coveragePercentage: number | null };
+    comfort: { percentage: number | null; coveragePercentage: number | null; operatingComfortPercentage: number | null };
   };
   periodo: { inicio: string; fim: string; referencia: string; reproducao: string; sequencia: string };
 }
@@ -73,7 +73,8 @@ function isDetail(value: unknown): value is EnvironmentDetail {
     ambiente.conforto_min_c < ambiente.conforto_max_c &&
     (indicadores.status === 'online' || indicadores.status === 'offline' || indicadores.status === 'sem_dados') &&
     (indicadores.lastPacketAt === null || date(indicadores.lastPacketAt)) &&
-    percent(comfort.percentage) && percent(comfort.coveragePercentage) && period(value.periodo);
+    percent(comfort.percentage) && percent(comfort.coveragePercentage) &&
+    percent(comfort.operatingComfortPercentage) && period(value.periodo);
 }
 
 function isSeries(value: unknown): value is EnvironmentSeries {

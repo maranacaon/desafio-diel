@@ -5,7 +5,7 @@ import type { Store } from '../stores-api';
 
 const store: Store = {
   id: 'L1', nome: 'Loja teste', cidade: 'Recife', uf: 'PE', cliente_nome: 'Cliente', fuso_horario: 'America/Recife',
-  status: 'parcial', conforto: { percentage: 82.25, coveragePercentage: null },
+  status: 'parcial', conforto: { percentage: 82.25, coveragePercentage: null, operatingComfortPercentage: 41 },
   ambientes: [
     { environmentId: 'A1', nome: 'Sala', status: 'online',
       thermal: { operating: true, state: 'fora', lastReadingAt: '2026-01-12T13:00:00Z', lastTemperature: 26 } },
@@ -23,6 +23,10 @@ describe('cartão de loja', () => {
     expect(markup).toContain('Loja teste');
     expect(markup).toContain('Parcial');
     expect(markup).toContain('82,3%');
+    expect(markup).toContain('41%');
+    expect(markup).toContain('Conforto confirmado');
+    expect(markup).toContain('Dispositivo: Online');
+    expect(markup).toContain('Dispositivo: Offline');
     expect(markup).toContain('Sem dados');
     expect(markup).toContain('3 ambientes');
     expect(markup).toContain('Sala');
