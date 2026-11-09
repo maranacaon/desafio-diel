@@ -12,19 +12,33 @@ interface ChartProps {
 
 export function TemperatureChart({ series, min, max, timeZone }: ChartProps) {
   const data = chartData(series.dados, series.intervalo_minutos);
+  const externalData = series.temperatura_externa.map((point) => ({
+    time: Date.parse(point.timestamp),
+    temperature: point.temperature,
+  }));
+  const times = [...data.map((point) => point.time), ...externalData.map((point) => point.time)];
   const axisDate = new Intl.DateTimeFormat('pt-BR', { timeZone, day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
   const fullDate = new Intl.DateTimeFormat('pt-BR', { timeZone, dateStyle: 'short', timeStyle: 'short' });
-  const start = Math.min(Date.parse(series.periodo.inicio), data[0]?.time ?? Date.parse(series.periodo.inicio));
-  const end = Math.max(Date.parse(series.periodo.fim), data[data.length - 1]?.time ?? Date.parse(series.periodo.fim));
+  const start = Math.min(Date.parse(series.periodo.inicio), ...times);
+  const end = Math.max(Date.parse(series.periodo.fim), ...times);
 
-  if (!data.length) return <p className="py-12 text-center text-sm text-muted">Não há leituras para este período.</p>;
+  if (!data.length && !externalData.length) {
+    return <p className="py-12 text-center text-sm text-muted">Não há leituras para este período.</p>;
+  }
 
   return (
     <>
       <div className="mb-4 flex flex-wrap items-center gap-x-6 gap-y-2 text-sm text-ink">
+        {series.dados.length > 0 && (
+          <span className="inline-flex items-center gap-2">
+            <span aria-hidden="true" className="h-3 w-3 rounded-full border-2 border-white bg-brand-700 ring-1 ring-brand-700" />
+            Temperatura média
+          </span>
+        )}
+
         <span className="inline-flex items-center gap-2">
-          <span aria-hidden="true" className="h-3 w-3 rounded-full border-2 border-white bg-brand-700 ring-1 ring-brand-700" />
-          Temperatura média
+          <span aria-hidden="true" className="h-0.5 w-5 border-t-2 border-dashed border-orange-600" />
+          Temperatura externa
         </span>
 
         <span className="inline-flex items-center gap-2">
@@ -33,7 +47,9 @@ export function TemperatureChart({ series, min, max, timeZone }: ChartProps) {
         </span>
 
         <span className="text-xs text-muted">
-          {series.dados.length} {series.dados.length === 1 ? 'intervalo com leituras' : 'intervalos com leituras'}
+          {series.dados.length > 0
+            ? `${series.dados.length} ${series.dados.length === 1 ? 'intervalo com leituras' : 'intervalos com leituras'}`
+            : 'Não há leituras internas neste período.'}
         </span>
       </div>
 
@@ -48,7 +64,10 @@ export function TemperatureChart({ series, min, max, timeZone }: ChartProps) {
             <YAxis domain={['auto', 'auto']} tick={{ fontSize: 12, fill: '#475569' }} unit=" °C" width={65} />
 
             <Tooltip labelFormatter={(value) => fullDate.format(Number(value))}
-              formatter={(value) => [`${Number(value).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} °C`, 'Temperatura média']} />
+              formatter={(value, name) => [
+                `${Number(value).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} °C`,
+                name === 'Temperatura externa' ? 'Temperatura externa' : 'Temperatura média',
+              ]} />
 
             <ReferenceArea y1={min} y2={max} fill="#42b6cd" fillOpacity={0.18} ifOverflow="extendDomain" />
 
@@ -56,12 +75,23 @@ export function TemperatureChart({ series, min, max, timeZone }: ChartProps) {
               dot={{ r: 5, fill: '#3730a3', stroke: '#ffffff', strokeWidth: 1.5 }}
               activeDot={{ r: 7, fill: '#3730a3', stroke: '#ffffff', strokeWidth: 2 }}
               connectNulls={false} isAnimationActive={false} />
+
+            {externalData.length > 0 && (
+              <Line data={externalData} type="linear" dataKey="temperature" name="Temperatura externa"
+                stroke="#c2410c" strokeWidth={2} strokeDasharray="6 4"
+                dot={externalData.length === 1 ? { r: 4, fill: '#c2410c', stroke: '#ffffff', strokeWidth: 1.5 } : false}
+                activeDot={{ r: 5, fill: '#c2410c', stroke: '#ffffff', strokeWidth: 1.5 }}
+                connectNulls={false} isAnimationActive={false} />
+            )}
           </LineChart>
         </ResponsiveContainer>
       </div>
 
       <InfoNotice className="mt-3">
-        Cada ponto mostra a média das leituras em um intervalo de {series.intervalo_minutos} minutos.
+        {series.dados.length > 0 && `A temperatura interna mostra a média das leituras em intervalos de ${series.intervalo_minutos} minutos. `}
+        {series.temperatura_externa.length > 0
+          ? 'A temperatura externa é horária e fornecida pela Open-Meteo. '
+          : 'Temperatura externa indisponível para este local e período. '}
         Passe o cursor sobre o gráfico para ver os valores. Lacunas indicam intervalos sem leituras;
         os horários estão no fuso {timeZone}.
       </InfoNotice>

@@ -15,6 +15,7 @@ const detail = {
 };
 const series = {
   dados: [{ timestamp: '2026-01-01T01:00:00.000Z', average: 23, minimum: 22, maximum: 24, samples: 2 }],
+  temperatura_externa: [{ timestamp: '2026-01-01T01:00:00.000Z', temperature: 29 }],
   intervalo_minutos: 5, periodo: period,
 };
 const response = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
@@ -66,6 +67,25 @@ describe('API de ambientes', () => {
 
     await expect(getEnvironment('A1', 'dia', signal)).rejects.toThrow('resposta inválida');
     await expect(getEnvironment('A1', 'dia', signal)).rejects.toThrow('série inválida');
+    await expect(getEnvironment('A1', 'dia', signal)).rejects.toThrow('série inválida');
+    await expect(getEnvironment('A1', 'dia', signal)).rejects.toThrow('série inválida');
+  });
+
+  it('rejeita temperatura externa fora de ordem ou não numérica', async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(response(detail)).mockResolvedValueOnce(response({
+        ...series,
+        temperatura_externa: [
+          { timestamp: '2026-01-01T02:00:00Z', temperature: 29 },
+          { timestamp: '2026-01-01T01:00:00Z', temperature: 28 },
+        ],
+      }))
+      .mockResolvedValueOnce(response(detail)).mockResolvedValueOnce(response({
+        ...series, temperatura_externa: [{ timestamp: '2026-01-01T01:00:00Z', temperature: '29' }],
+      }));
+    vi.stubGlobal('fetch', fetchMock);
+    const signal = new AbortController().signal;
+
     await expect(getEnvironment('A1', 'dia', signal)).rejects.toThrow('série inválida');
     await expect(getEnvironment('A1', 'dia', signal)).rejects.toThrow('série inválida');
   });

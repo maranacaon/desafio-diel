@@ -176,7 +176,7 @@ export class ApiService {
     const result = await client.query(`
       SELECT a.id, a.nome, a.loja_id, a.conforto_min_c::float8 AS conforto_min_c,
         a.conforto_max_c::float8 AS conforto_max_c, a.horario_funcionamento,
-        l.nome AS loja_nome, l.fuso_horario, d.dev_id
+        l.nome AS loja_nome, l.cidade, l.uf, l.fuso_horario, d.dev_id
       FROM ambientes a JOIN lojas l ON l.id = a.loja_id
       LEFT JOIN dispositivos d ON d.ambiente_id = a.id WHERE a.id = $1
         AND ($2 = 'admin_diel' OR
@@ -217,13 +217,23 @@ export class ApiService {
   }
 
   private async seriesWithClient(client: PoolClient, id: string, periodo: PeriodRequest, user: AuthUser, requested?: { id: string; sequence: string }) {
-    await this.findEnvironment(client, id, user);
+    const ambiente = await this.findEnvironment(client, id, user);
     const { start, end, snapshot } = await this.period(client, periodo, requested);
     const dados = await aggregateSeries(client, id, start, end, snapshot);
+    const weather = await client.query<{ timestamp: Date; temperature: number }>(`
+      SELECT ts AS timestamp, temperatura::double precision AS temperature
+      FROM temperatura_externa
+      WHERE cidade = $1 AND uf = $2 AND ts >= $3 AND ts < $4
+      ORDER BY ts
+    `, [ambiente.cidade, ambiente.uf, start, end]);
     const duration = end.getTime() - start.getTime();
 
     return {
       dados,
+      temperatura_externa: weather.rows.map((point) => ({
+        timestamp: point.timestamp.toISOString(),
+        temperature: point.temperature,
+      })),
       intervalo_minutos: duration <= 86400000 ? 5 : duration <= 7 * 86400000 ? 30 : 120,
       periodo: {
         inicio: start.toISOString(),

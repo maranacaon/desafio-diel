@@ -12,6 +12,7 @@ O projeto conta atualmente com:
 - endpoint inicial `GET /health`;
 - fundação visual do frontend com Tailwind CSS, componentes reutilizáveis e identidade Celsius 360;
 - modelagem do cadastro e ingestão de telemetria a partir do arquivo JSONL;
+- consulta e armazenamento do histórico horário de temperatura externa via Open-Meteo;
 - cálculos de status, conforto e agregação disponíveis pelo terminal e por API REST;
 - atualização do dashboard durante a reprodução, com notificações SSE autenticadas.
 
@@ -32,6 +33,7 @@ npm run db:migrate
 npm run db:seed
 npm run auth:senha -- USR-001
 npm run telemetry:ingest
+npm run weather:ingest
 npm run dev
 ```
 
@@ -49,7 +51,7 @@ O frontend fica em `http://localhost:5173` e o health check em `http://localhost
 
 ## Frontend
 
-O frontend usa Tailwind CSS compilado pelo Vite e tokens de identidade em `apps/frontend/src/styles.css`. Os logos fornecidos ficam em `apps/frontend/src/assets`; o layout e componentes visuais reutilizáveis ficam em `components/layout` e `components/ui`. O login consulta a API, recupera a sessão ao abrir a aplicação e permite sair. A visão geral consulta as lojas acessíveis ao usuário, com busca, filtros, ordenação e paginação pela API; o conforto e a cobertura exibidos correspondem ao período selecionado. Cada cartão permite abrir o detalhe do ambiente, com gráfico Recharts, faixa de conforto e tabela de leituras agregadas no fuso da loja. Intervalos sem leituras aparecem como lacunas. A interface acompanha o avanço da reprodução, mas status e período usam seu relógio histórico, não dados de sensores ao vivo. Em caso de sessão expirada, a interface retorna ao login. Virtualização, componentes shadcn/ui e tema escuro ainda não foram implementados.
+O frontend usa Tailwind CSS compilado pelo Vite e tokens de identidade em `apps/frontend/src/styles.css`. Os logos fornecidos ficam em `apps/frontend/src/assets`; o layout e componentes visuais reutilizáveis ficam em `components/layout` e `components/ui`. O login consulta a API, recupera a sessão ao abrir a aplicação e permite sair. A visão geral consulta as lojas acessíveis ao usuário, com busca, filtros, ordenação e paginação pela API; o conforto e a cobertura exibidos correspondem ao período selecionado. Cada cartão permite abrir o detalhe do ambiente, com gráfico Recharts, faixa de conforto, temperatura externa horária e tabela de leituras internas agregadas no fuso da loja. Intervalos sem leituras aparecem como lacunas. A interface acompanha o avanço da reprodução, mas status e período usam seu relógio histórico, não dados de sensores ao vivo. Em caso de sessão expirada, a interface retorna ao login. Virtualização, componentes shadcn/ui e tema escuro ainda não foram implementados.
 
 Os componentes de domínio compõem elementos visuais reutilizáveis quando há padrões compartilhados: por exemplo, os cartões de loja usam `Card` para a superfície e `Badge` para o status. A base `Card` permite escolher a semântica e o espaçamento; efeitos específicos continuam no componente de domínio.
 
@@ -168,6 +170,14 @@ O timestamp local do pacote corresponde à última amostra e é convertido para 
 Cada valor da lista é associado ao seu instante: a última amostra usa o timestamp do pacote e as anteriores são calculadas retrocedendo pelo `samplingTime`. As leituras `-127` e `85 °C` são excluídas da série tratada, mas permanecem no pacote bruto; não há interpolação de lacunas. Para o mesmo dispositivo e instante, prevalece a última **leitura válida** na ordem do arquivo, inclusive quando chega em um pacote atrasado. A gravação bruta e a tratada de cada lote ocorre na mesma transação.
 
 Após atualizar uma instalação existente, execute `npm run db:migrate`. A migration de fontes é aditiva e mantém as reproduções anteriores consultáveis, sem associá-las automaticamente a arquivos cuja identidade não foi registrada. Não é necessário reingerir para manter essas fotografias. Em uma instalação sem nenhuma reprodução, a API responde 503 até o primeiro lote ser confirmado.
+
+### Temperatura externa
+
+Depois de executar a ingestão de telemetria, carregue o histórico com `npm run weather:ingest`. O comando usa a primeira e a última amostra tratada da fonte da reprodução atual para definir o intervalo em UTC e consulta a API histórica da [Open-Meteo](https://open-meteo.com/en/docs/historical-weather-api) para cada cidade/UF cadastrada. Quando há mais de uma loja na cidade, usa a média de suas coordenadas. Não é necessária chave de API para este uso de demonstração.
+
+Todas as respostas são validadas antes de gravar; se alguma consulta falhar, a transação não atualiza o histórico. Valores horários nulos são omitidos, e reexecutar o comando atualiza os registros existentes pela chave cidade, UF e instante. A migration `009_temperatura_externa_uf.sql` amplia a tabela inicial e só infere a UF de registros antigos quando há uma correspondência não ambígua.
+
+O detalhe do ambiente inclui a série externa no endpoint `GET /ambientes/:id/serie`, junto da série interna. O gráfico exibe as temperaturas externas horárias como uma linha separada e atribui os dados à Open-Meteo. A série meteorológica é histórica estimada para a localização da loja; não representa uma medição feita por um sensor externo no local. Se o histórico não tiver sido carregado ou não houver dados para um período, a tela informa a indisponibilidade sem bloquear as leituras internas.
 
 Cada execução cria uma reprodução identificada separadamente, mas arquivos idênticos compartilham os pacotes e versões materializados na primeira execução com essa identidade. A identidade usa SHA-256 dos bytes completos, incluindo a ordem e as quebras de linha, e uma versão das regras de processamento. Antes de iniciar a reprodução, o arquivo é copiado para um diretório temporário exclusivo e a identidade é calculada a partir dessa cópia; a leitura usa a mesma cópia. Portanto, é necessário espaço temporário igual ao tamanho do arquivo. O diretório é removido ao final; após interrupção abrupta do processo, pode ser necessário remover manualmente o diretório `celsius-telemetry-*` correspondente no diretório temporário do sistema.
 

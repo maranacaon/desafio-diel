@@ -52,6 +52,10 @@ async function main(): Promise<void> {
         cliente_id text, senha_hash text);
       CREATE TABLE usuario_lojas (usuario_id text NOT NULL, loja_id text NOT NULL);
       CREATE TABLE sessoes (token_hash text PRIMARY KEY, usuario_id text NOT NULL, expira_em timestamptz NOT NULL);
+      CREATE TABLE temperatura_externa (
+        cidade text NOT NULL, uf char(2) NOT NULL, ts timestamptz NOT NULL, temperatura real NOT NULL,
+        PRIMARY KEY (cidade, uf, ts)
+      );
     `);
 
     await pool.query(readFileSync(join(__dirname, '../database/migrations/007_reproducao.sql'), 'utf8'));

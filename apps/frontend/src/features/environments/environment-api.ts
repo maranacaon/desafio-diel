@@ -23,6 +23,7 @@ export interface SeriesPoint {
 
 export interface EnvironmentSeries {
   dados: SeriesPoint[];
+  temperatura_externa: { timestamp: string; temperature: number }[];
   intervalo_minutos: number;
   periodo: { inicio: string; fim: string; referencia: string; reproducao: string; sequencia: string };
 }
@@ -78,7 +79,7 @@ function isDetail(value: unknown): value is EnvironmentDetail {
 }
 
 function isSeries(value: unknown): value is EnvironmentSeries {
-  if (!object(value) || !Array.isArray(value.dados) || !finite(value.intervalo_minutos) ||
+  if (!object(value) || !Array.isArray(value.dados) || !Array.isArray(value.temperatura_externa) || !finite(value.intervalo_minutos) ||
       value.intervalo_minutos <= 0 || !period(value.periodo)) return false;
 
   return value.dados.every((point: unknown) => object(point) && date(point.timestamp) &&
@@ -86,6 +87,9 @@ function isSeries(value: unknown): value is EnvironmentSeries {
     point.minimum <= point.average && point.average <= point.maximum &&
     finite(point.samples) && Number.isInteger(point.samples) && point.samples > 0) &&
     value.dados.every((point: SeriesPoint, index: number, points: SeriesPoint[]) =>
+      index === 0 || Date.parse(points[index - 1].timestamp) < Date.parse(point.timestamp)) &&
+    value.temperatura_externa.every((point: unknown) => object(point) && date(point.timestamp) && finite(point.temperature)) &&
+    value.temperatura_externa.every((point: { timestamp: string }, index: number, points: { timestamp: string }[]) =>
       index === 0 || Date.parse(points[index - 1].timestamp) < Date.parse(point.timestamp));
 }
 
