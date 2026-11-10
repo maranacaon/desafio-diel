@@ -232,10 +232,12 @@ test('virtualiza a lista e carrega mais lojas ao rolar', async ({ page }) => {
   expect(await cards.count()).toBeLessThan(total / 4);
   await expect(page.getByRole('heading', { name: 'Loja 300' })).toHaveCount(0);
 
-  await page.keyboard.press('End');
-  await expect.poll(() => requestedPages.length).toBeGreaterThan(1);
-  await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
-  await expect(page.getByText('Todas as lojas foram carregadas.')).toBeVisible({ timeout: 20000 });
+  // Cada carga traz 50 lojas e aumenta a página, então é preciso continuar rolando até o fim.
+  await expect.poll(async () => {
+    await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+    return page.getByText('Todas as lojas foram carregadas.').isVisible();
+  }, { timeout: 30000, intervals: [100, 200, 300] }).toBe(true);
+  expect(requestedPages.length).toBeGreaterThan(1);
   await expect(page.getByRole('heading', { name: 'Loja 300' })).toBeVisible();
   expect(await cards.count()).toBeLessThan(total / 4);
 });
