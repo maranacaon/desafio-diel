@@ -88,7 +88,7 @@ Após `npm run db:seed`, defina uma senha individual para cada usuário de demon
 
 E-mails são comparados sem diferenciar maiúsculas de minúsculas e devem ser únicos dessa forma. Se uma base existente tiver e-mails duplicados que diferem apenas por capitalização, corrija os cadastros antes de aplicar a migration `006_email_unico.sql`.
 
-`GET /lojas`, `GET /ambientes/:id` e `GET /ambientes/:id/serie` exigem sessão; sem ela retornam 401. Administrador acessa todas as lojas, gestor somente as do seu cliente e gerente somente lojas atribuídas ao seu cliente. Um ambiente fora do escopo retorna 404. `/health` continua público.
+`GET /lojas`, `GET /lojas/resumo`, `GET /ambientes/:id` e `GET /ambientes/:id/serie` exigem sessão; sem ela retornam 401. Administrador acessa todas as lojas, gestor somente as do seu cliente e gerente somente lojas atribuídas ao seu cliente. Um ambiente fora do escopo retorna 404. `/health` continua público.
 
 Esta configuração é **somente para desenvolvimento local**: ainda não há limitação de tentativas de login, recuperação de senha, limpeza automática de sessões expiradas ou configuração de HTTPS. O cookie usa `Secure` quando `NODE_ENV=production`, mas isso sozinho não torna a aplicação pronta para produção. Não exponha a API na rede.
 
@@ -96,6 +96,7 @@ Esta configuração é **somente para desenvolvimento local**: ainda não há li
 | --- | --- |
 | `GET /health` | Confirma que o processo HTTP responde; não verifica a saúde das dependências. |
 | `GET /lojas` | Lojas, indicadores e ambientes, com filtros, ordenação e paginação. |
+| `GET /lojas/resumo` | Resumo da rede: total de lojas por status e conforto médio. Aceita `cliente`, `busca`, `periodo`, `inicio` e `fim`; respeita o escopo do perfil. |
 | `GET /ambientes/:id` | Cadastro, dispositivo e indicadores de um ambiente. |
 | `GET /ambientes/:id/serie` | Série agregada de um ambiente. |
 

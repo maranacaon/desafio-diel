@@ -80,6 +80,9 @@ test('faz login, filtra lojas e navega pelo histórico do ambiente', async ({ pa
   await expect(page).toHaveTitle('Celsius 360');
   await expect(page.getByRole('heading', { name: 'Loja Exemplo' })).toBeVisible();
   await expect(page.getByText('Referência da reprodução (UTC):')).toContainText('12/01/2026, 13:00:00');
+  const networkSummary = page.getByRole('region', { name: 'Resumo da rede' });
+  await expect(networkSummary).toContainText('Lojas monitoradas');
+  await expect(networkSummary).toContainText('Conforto médio da rede');
   const storeCard = page.locator('article').filter({ has: page.getByRole('heading', { name: 'Loja Exemplo' }) });
   await page.emulateMedia({ reducedMotion: 'reduce' });
   const defaultBorder = await storeCard.evaluate((card) => getComputedStyle(card).borderTopColor);
@@ -145,6 +148,8 @@ test('faz login, filtra lojas e navega pelo histórico do ambiente', async ({ pa
   await page.getByLabel('Senha').fill('senha-e2e-exemplo');
   await page.getByRole('button', { name: 'Login' }).click();
   await expect(page.getByRole('heading', { name: 'Monitoramento da rede' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Loja Exemplo' })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Resumo da rede' })).toBeVisible();
   await page.context().clearCookies();
   await page.getByRole('radio', { name: 'Últimos 7 dias' }).dispatchEvent('click');
   await expect(page.getByText('Sua sessão expirou. Entre novamente para continuar.')).toBeVisible();

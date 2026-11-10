@@ -75,6 +75,16 @@ export class ApiController {
     return this.stream.watch(sessionToken(req.headers.cookie));
   }
 
+  @Get('lojas/resumo')
+  summary(@Query() query: QueryValues, @Req() req: AuthRequest) {
+    params(query, ['cliente', 'busca', 'periodo', 'inicio', 'fim']);
+    return this.service.storesSummary({
+      cliente: text(query.cliente, 'cliente'),
+      busca: text(query.busca, 'busca'),
+      periodo: period(query),
+    }, req.user);
+  }
+
   @Get('lojas')
   list(@Query() query: QueryValues, @Req() req: AuthRequest) {
     params(query, ['cliente', 'busca', 'status', 'ordenar', 'ordem', 'pagina', 'limite', 'periodo', 'inicio', 'fim']);
