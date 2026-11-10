@@ -1,0 +1,114 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Valores descartáveis, usados só pelos contêineres efêmeros do job.
+  CI_DB_PASSWORD: ci-somente-teste
+
+jobs:
+  testes:
+    name: Build, unitários e integração
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: timescale/timescaledb:latest-pg16
+        env:
+          POSTGRES_USER: celsius
+          POSTGRES_PASSWORD: ci-somente-teste
+          POSTGRES_DB: celsius
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U celsius -d celsius"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Criar .env de CI
+        run: |
+          {
+            echo "DATABASE_URL=postgres://celsius:${CI_DB_PASSWORD}@127.0.0.1:5432/celsius"
+            echo "REDIS_URL=redis://127.0.0.1:6379"
+            echo "FRONTEND_ORIGIN=http://localhost:5173"
+          } > .env
+      - run: npm run build
+      - run: npm run test
+      - run: npm run test:integration
+
+  e2e:
+    name: E2E (Playwright)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: timescale/timescaledb:latest-pg16
+        env:
+          POSTGRES_USER: celsius
+          POSTGRES_PASSWORD: ci-somente-teste
+          POSTGRES_DB: celsius
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U celsius -d celsius"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Criar .env de CI
+        run: |
+          {
+            echo "DATABASE_URL=postgres://celsius:${CI_DB_PASSWORD}@127.0.0.1:5432/celsius"
+            echo "REDIS_URL=redis://127.0.0.1:6379"
+            echo "FRONTEND_ORIGIN=http://localhost:5173"
+          } > .env
+      - run: npx playwright install --with-deps chromium
+        working-directory: apps/frontend
+      - run: npm run test:e2e
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: playwright-traces
+          path: apps/frontend/test-results
+          retention-days: 7
