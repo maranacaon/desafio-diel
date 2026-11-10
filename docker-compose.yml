@@ -28,6 +28,67 @@ services:
       timeout: 3s
       retries: 10
 
+  # Job único: migrations, cadastro, telemetria (somente se ainda não houver reprodução) e clima.
+  setup:
+    build:
+      context: .
+      dockerfile: apps/backend/Dockerfile
+    command: ["sh", "docker/setup.sh"]
+    environment: &backend-env
+      DATABASE_URL: postgres://${POSTGRES_USER:-celsius}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-celsius}
+      REDIS_URL: redis://redis:6379
+      FRONTEND_ORIGIN: ${FRONTEND_ORIGIN:-http://localhost:5173}
+      CADASTRO_PATH: /dados/cadastro.json
+      TELEMETRIA_PATH: /dados/telemetrias.jsonl
+      INGEST_BATCH_SIZE: ${INGEST_BATCH_SIZE:-500}
+      INGEST_DELAY_MS: ${INGEST_DELAY_MS:-0}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      ELASTIC_APM_SERVER_URL: ${ELASTIC_APM_SERVER_URL:-}
+      ELASTIC_APM_SECRET_TOKEN: ${ELASTIC_APM_SECRET_TOKEN:-}
+    volumes:
+      - ./Desafio-Tecnico-Dev-Fullstack-Senior-Diel/dados:/dados:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: "no"
+
+  api:
+    build:
+      context: .
+      dockerfile: apps/backend/Dockerfile
+    environment: *backend-env
+    ports:
+      - "127.0.0.1:${API_PORT:-3000}:3000"
+    depends_on:
+      setup:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/health').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  frontend:
+    build:
+      context: .
+      dockerfile: apps/frontend/Dockerfile
+      args:
+        VITE_API_BASE_URL: ${VITE_API_BASE_URL:-http://localhost:3000}
+    ports:
+      - "127.0.0.1:${FRONTEND_PORT:-5173}:80"
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1/"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    restart: unless-stopped
+
   # Stack opcional de observabilidade: docker compose --profile observability up
   elasticsearch:
     profiles: ["observability"]

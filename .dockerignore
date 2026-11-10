@@ -1,0 +1,11 @@
+**/node_modules
+**/dist
+**/coverage
+**/test-results
+**/playwright-report
+**/*.tsbuildinfo
+.git
+.env
+.env.*
+!.env.example
+Desafio-Tecnico-Dev-Fullstack-Senior-Diel
