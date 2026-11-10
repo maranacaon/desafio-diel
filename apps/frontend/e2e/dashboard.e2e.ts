@@ -156,6 +156,37 @@ test('faz login, filtra lojas e navega pelo histórico do ambiente', async ({ pa
   await expect(page).toHaveTitle('Entrar em Celsius 360');
 });
 
+test('o tooltip do gráfico mostra as temperaturas interna e externa sincronizadas', async ({ page }) => {
+  await page.goto('/');
+  await page.getByLabel('E-mail').fill('gestor@example.test');
+  await page.getByLabel('Senha').fill('senha-e2e-exemplo');
+  await page.getByRole('button', { name: 'Login' }).click();
+  await page.getByText('Ver ambientes').click();
+  await page.getByRole('button', { name: 'Sala Principal' }).click();
+  await expect(page.getByRole('heading', { name: 'Histórico de temperatura' })).toBeVisible();
+
+  const internalPoints = page.locator('circle.recharts-line-dot[fill="#3730a3"]');
+  await expect(internalPoints).toHaveCount(2);
+  const tooltip = page.locator('.recharts-tooltip-wrapper');
+
+  // Leitura das 09:00 (UTC-3), a mesma hora da temperatura externa: o tooltip traz as duas séries.
+  await internalPoints.first().hover();
+  await expect(tooltip).toContainText('12/01/2026, 09:00');
+  await expect(tooltip).toContainText(/Temperatura média\s*:\s*23 °C/);
+  await expect(tooltip).toContainText(/Temperatura externa\s*:\s*29 °C/);
+
+  // Leitura seguinte, sem ponto externo no mesmo horário: o externo não pode acompanhá-la.
+  await internalPoints.last().hover();
+  await expect(tooltip).toContainText('12/01/2026, 09:55');
+  await expect(tooltip).toContainText(/Temperatura média\s*:\s*22 °C/);
+  await expect(tooltip).not.toContainText('Temperatura externa');
+  await expect(tooltip).not.toContainText('29 °C');
+
+  // Voltar ao primeiro ponto confirma que o tooltip acompanha o cursor, sem ficar preso.
+  await internalPoints.first().hover();
+  await expect(tooltip).toContainText(/Temperatura externa\s*:\s*29 °C/);
+});
+
 test('atualiza lojas e detalhe ao confirmar novos lotes da reprodução', async ({ page }) => {
   test.setTimeout(45000);
   const advance = async () => {
