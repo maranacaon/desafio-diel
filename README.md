@@ -14,7 +14,8 @@ O projeto conta atualmente com:
 - modelagem do cadastro e ingestão de telemetria a partir do arquivo JSONL;
 - consulta e armazenamento do histórico horário de temperatura externa via Open-Meteo;
 - cálculos de status, conforto e agregação disponíveis pelo terminal e por API REST;
-- atualização do dashboard durante a reprodução, com notificações SSE autenticadas.
+- atualização do dashboard durante a reprodução, com notificações SSE autenticadas;
+- logs estruturados em JSON (ECS) e Elastic APM opcional, com stack local por perfil do Compose.
 
 ## Como executar
 
@@ -160,6 +161,41 @@ Ainda falta documentação OpenAPI.
 O navegador agrupa notificações em intervalos de pelo menos 5 segundos e evita sobrepor requisições da mesma tela, preservando a fotografia exibida enquanto a próxima é carregada. Se a conexão cair, a interface informa a indisponibilidade e tenta reconectar; a notificação inicial após a reconexão recupera o progresso mais recente, sem reproduzir cada evento perdido. Erros de consulta são exibidos e podem ser tentados novamente. O detalhe e sua série continuam vinculados à mesma fotografia.
 
 Para observar as atualizações, configure `INGEST_DELAY_MS` e, se necessário, `INGEST_BATCH_SIZE` no `.env`, inicie frontend e backend e execute `npm run telemetry:ingest`. As atualizações representam a reprodução histórica de um arquivo, não uma conexão com sensores. A implementação consulta o banco por conexão e as notificações indicam que houve progresso global, sem identificar a origem; são necessários testes de carga e uma estratégia de distribuição antes de escalar para muitos usuários ou instâncias.
+
+## Observabilidade
+
+A API emite **logs estruturados** e, de forma opcional, envia traços e erros ao **Elastic APM**.
+
+### Logs estruturados
+
+O backend escreve no stdout uma linha JSON por evento, no padrão [ECS](https://www.elastic.co/guide/en/ecs/current/index.html): `@timestamp`, `log.level`, `message`, `service.name`, `trace.id` e `transaction.id` (quando o APM está ativo), além de `error.type`, `error.message` e `error.stack_trace` nos erros. Cada requisição gera uma linha com `http.request.method`, `url.path`, `http.route`, `http.response.status_code`, `event.duration` (nanossegundos), `user.id` e `user.roles`.
+
+- O nível é `info` para sucesso, `warn` para 4xx, requisições lentas e conexões interrompidas, e `error` para 5xx. O limite de lentidão é `SLOW_REQUEST_MS` (padrão 1000).
+- `x-request-id` é aceito do cliente (se tiver até 64 caracteres seguros) ou gerado, devolvido na resposta e registrado em `http.request.id`, para correlacionar a tela com o log.
+- Query string, cookies, cabeçalhos e corpo nunca são registrados. O `/health` saudável é omitido.
+- `LOG_LEVEL` (`debug`, `info`, `warn`, `error`, `fatal` ou `silent`) controla o volume.
+
+### Elastic APM (opcional)
+
+O agente `elastic-apm-node` só é iniciado quando `ELASTIC_APM_SERVER_URL` está definida; sem ela, nada muda. Ele rastreia as transações HTTP (nomeadas pela rota, como `GET /lojas`), as consultas ao PostgreSQL e os erros 5xx capturados pelo filtro de exceções. Variáveis: `ELASTIC_APM_SERVER_URL`, `ELASTIC_APM_SECRET_TOKEN`, `ELASTIC_APM_SERVICE_NAME` (padrão `celsius-360-api`) e `ELASTIC_APM_ENVIRONMENT`. Cabeçalhos HTTP não são capturados.
+
+Para ver os dados localmente, suba a stack opcional (Elasticsearch, Kibana e APM Server 8.15.5, todos publicados apenas em `127.0.0.1`):
+
+```bash
+docker compose --profile observability up -d
+```
+
+Depois defina `ELASTIC_APM_SERVER_URL=http://127.0.0.1:8200` no `.env`, reinicie a API, faça algumas requisições e abra o Kibana em `http://127.0.0.1:5601`, em Observability > APM > Services.
+
+A stack roda em modo de demonstração: nó único, segurança do Elasticsearch desativada e 512 MB de heap. Ela usa alguns GB de memória, por isso fica fora do `docker compose up` padrão. Em produção, ative a segurança e use `ELASTIC_APM_SECRET_TOKEN`.
+
+### Decisões e trade-offs
+
+- **Logs em JSON no stdout** seguem o princípio de logs como fluxo de eventos: a coleta (Filebeat, Elastic Agent ou o driver do Docker) fica fora da aplicação, e o `trace.id` permite abrir o log a partir de uma transação no Kibana. Não adicionei uma biblioteca de log (Pino, Winston): o formato é pequeno e testado, e evita uma dependência a mais.
+- **O middleware de requisições vive em `main.ts`**, não no módulo, para não gerar ruído nos testes de integração e E2E.
+- **Agente opt-in**: o agente instrumenta módulos ao serem carregados, então precisa ser o primeiro import de `main.ts`. Ele fica desativado por padrão para o `docker compose up` e os testes não dependerem da stack Elastic.
+- **Não instrumentado**: o frontend (sem APM de navegador), os scripts de terminal (ingestão e clima) e o fluxo SSE, registrado apenas quando a conexão é encerrada.
+- Os eventos de ingestão e da reprodução ainda usam `console`; migrá-los para o mesmo formato é um próximo passo.
 
 ## Ingestão de telemetria
 
