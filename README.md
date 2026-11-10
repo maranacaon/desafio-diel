@@ -15,11 +15,12 @@ O projeto conta atualmente com:
 - consulta e armazenamento do histórico horário de temperatura externa via Open-Meteo;
 - cálculos de status, conforto e agregação disponíveis pelo terminal e por API REST;
 - atualização do dashboard durante a reprodução, com notificações SSE autenticadas;
-- logs estruturados em JSON (ECS) e Elastic APM opcional, com stack local por perfil do Compose.
+- logs estruturados em JSON (ECS) e Elastic APM opcional, com stack local por perfil do Compose;
+- orquestração com Docker Compose: banco, Redis, API e frontend sobem com `docker compose up --build`.
 
 ## Como executar
 
-Requisitos: Node.js 22+, npm 10+ e Docker.
+Requisitos: Docker (execução completa) e, para desenvolvimento local, Node.js 22+ e npm 10+.
 
 ```bash
 cp .env.example .env
@@ -27,8 +28,33 @@ cp .env.example .env
 
 Edite o `.env` antes de continuar: defina `POSTGRES_PASSWORD` com uma senha local única e use a mesma senha em `DATABASE_URL`. Uma senha hexadecimal aleatória evita caracteres que precisariam ser codificados na URL; por exemplo, gere uma com `node -e "console.log(require('crypto').randomBytes(24).toString('hex'))"`. Não compartilhe nem versione o `.env`.
 
+### Tudo em contêineres (um comando)
+
 ```bash
-docker compose up -d
+docker compose up --build
+```
+
+Sobem PostgreSQL/TimescaleDB, Redis, um job `setup`, a API NestJS e o frontend (nginx). O `setup` aplica as migrations, carrega o cadastro, ingere a telemetria **somente se ainda não houver reprodução** e carrega a temperatura externa (se a Open-Meteo estiver inacessível, apenas avisa). A API só inicia depois que o `setup` termina com sucesso, e o frontend depois que a API responde ao health check. A primeira execução leva cerca de 2 minutos, quase toda na ingestão do arquivo de telemetria.
+
+- Frontend: `http://localhost:5173`; API: `http://localhost:3000` (`/health`). Ajuste `FRONTEND_PORT` e `API_PORT` no `.env` se necessário; se mudar a porta da API, defina também `VITE_API_BASE_URL` e `FRONTEND_ORIGIN` de acordo, pois a URL da API é embutida no bundle e o navegador a acessa diretamente.
+- Os arquivos de apoio são montados somente leitura de `Desafio-Tecnico-Dev-Fullstack-Senior-Diel/dados/` (pasta ignorada pelo Git).
+- Defina a senha de cada usuário de demonstração (comando interativo, a senha não aparece no terminal):
+
+```bash
+docker compose run --rm setup node -r ts-node/register src/auth/set-password.ts USR-001
+```
+
+- Para reproduzir a telemetria novamente: `docker compose run --rm setup node -r ts-node/register src/telemetry/ingest-cli.ts`.
+- Para zerar tudo, incluindo os dados: `docker compose down -v`.
+
+A imagem da API mantém as dependências de desenvolvimento (ts-node) para que o job `setup` execute os scripts TypeScript; separar uma imagem enxuta só para execução é uma otimização possível. A API não define `NODE_ENV=production` porque o cookie de sessão passaria a ser `Secure` e não funcionaria sobre HTTP puro em alguns navegadores; em um deploy real com HTTPS, defina-o.
+
+### Desenvolvimento local
+
+Suba apenas o banco e o Redis e execute a API e o frontend com Node:
+
+```bash
+docker compose up -d postgres redis
 npm install
 npm run db:migrate
 npm run db:seed
@@ -69,7 +95,7 @@ O teste E2E usa Playwright e Chromium para verificar login inválido e válido, 
 Com o `.env` configurado e o PostgreSQL/TimescaleDB e Redis ativos, execute:
 
 ```bash
-docker compose up -d
+docker compose up -d postgres redis
 npm install
 npx playwright install chromium --no-shell
 npm run test:e2e
