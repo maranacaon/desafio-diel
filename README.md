@@ -1,22 +1,21 @@
 # Celsius 360 — Desafio técnico
 
-Implementação incremental de uma plataforma de monitoramento de climatização, baseada no desafio técnico da Diel Energia.
+Implementação de uma versão reduzida da plataforma Celsius 360 (monitoramento de climatização), baseada no desafio técnico da Diel Energia.
 
 ## Status
 
-O projeto conta atualmente com:
+Todas as funcionalidades obrigatórias e desejáveis do desafio estão implementadas:
 
-- `apps/frontend`: React + Vite + TypeScript;
-- `apps/backend`: NestJS + TypeScript;
-- workspace npm para executar os dois projetos;
-- endpoint inicial `GET /health`;
-- fundação visual do frontend com Tailwind CSS, componentes reutilizáveis e identidade Celsius 360;
-- modelagem do cadastro e ingestão de telemetria a partir do arquivo JSONL;
-- consulta e armazenamento do histórico horário de temperatura externa via Open-Meteo;
-- cálculos de status, conforto e agregação disponíveis pelo terminal e por API REST;
-- atualização do dashboard durante a reprodução, com notificações SSE autenticadas;
+- `apps/frontend`: React + Vite + TypeScript, com as telas de visão da rede e de detalhe do ambiente, na identidade visual da Diel;
+- `apps/backend`: NestJS + TypeScript, com ingestão idempotente, tratamento das amostras, API REST autenticada por perfil e SSE;
+- modelagem do cadastro, telemetria bruta e série tratada em PostgreSQL/TimescaleDB, com Redis para a última leitura;
+- status, conforto e agregações disponíveis por API REST e pelo terminal;
+- histórico horário de temperatura externa via Open-Meteo, exibido no gráfico do ambiente;
+- atualização do dashboard durante a ingestão, com notificações SSE autenticadas;
 - logs estruturados em JSON (ECS) e Elastic APM opcional, com stack local por perfil do Compose;
 - orquestração com Docker Compose: banco, Redis, API e frontend sobem com `docker compose up --build`.
+
+Limitações conhecidas estão descritas nas seções de cada tema e resumidas em "Arquitetura".
 
 ## Como executar
 
@@ -308,30 +307,32 @@ Migrations SQL versionadas em [`apps/backend/src/database/migrations`](./apps/ba
 - **Série tratada** (`leituras_tratadas`): uma amostra válida por dispositivo e instante, com a sequência de origem para desempate e reprocessamento idempotente do mesmo arquivo.
 - **Reprodução** (`reproducoes`, `reproducao_atual`, `reproducao_lotes`, `reproducao_pacotes`, `reproducao_leituras`): progresso por execução e eventos compartilhados por identidade de arquivo, inclusive versões substituídas e pacotes repetidos. As tabelas são relacionais, sem compressão ou retenção automática; não foram dimensionadas para produção.
 - **Temperatura externa** (`temperatura_externa`): histórico horário por cidade (Open-Meteo).
-- **Redis**: cache da última leitura bruta de cada dispositivo; o cálculo de status e sua utilização pela visão da rede ainda serão implementados.
+- **Redis**: cache da última leitura bruta de cada dispositivo, gravado a cada lote. A API calcula status e conforto a partir do PostgreSQL e ainda não lê esse cache (veja "Arquitetura").
 
-## Arquitetura planejada
+## Arquitetura
 
 ```mermaid
 flowchart LR
-  Sensors[Telemetrias JSONL / MQTT] --> Ingestion[Ingestão NestJS]
-  Ingestion --> Raw[(PostgreSQL)]
-  Ingestion --> Series[(TimescaleDB)]
-  Ingestion --> Cache[(Redis: estado atual)]
-  Series --> API[API REST + SSE]
-  Cache --> API
-  API --> Web[Dashboard React]
-  Weather[Open-Meteo] --> Ingestion
+  File[telemetrias.jsonl + cadastro.json] --> Setup[Job setup: migrations, seed, ingestão]
+  Weather[Open-Meteo] --> Setup
+  Setup --> PG[(PostgreSQL + TimescaleDB<br/>cadastro, telemetria bruta,<br/>série tratada, reprodução)]
+  Setup --> Redis[(Redis<br/>última leitura por dispositivo)]
+  PG --> API[API NestJS<br/>REST + SSE]
+  API --> Web[Frontend React<br/>nginx]
+  API -.logs ECS / APM opcional.-> Elastic[(Elastic APM)]
 ```
 
-## Marcos de implementação
+Tudo sobe com `docker compose up --build`: `postgres`, `redis`, `setup` (job de uso único), `api` e `frontend`. A stack Elastic é opcional (`--profile observability`).
 
-1. Inicializar frontend e backend.
-2. Adicionar Docker Compose, documentação e infraestrutura local.
-3. Modelar cadastro, telemetria bruta e séries temporais.
-4. Implementar ingestão idempotente e enriquecimento de dados.
-5. Expor histórico, relatórios e atualizações em tempo real.
-6. Construir as telas de visão da rede e detalhe do ambiente.
-7. Adicionar testes, E2E, logs estruturados e observabilidade.
+### Principais decisões e trade-offs
 
-Cada marco será entregue em um commit separado, com validação executável.
+- **Fonte dos dados: arquivo, não broker.** O desafio entrega um JSONL "como chegou ao broker MQTT". A ingestão lê o arquivo em lotes, em ordem, simulando a chegada contínua (`INGEST_DELAY_MS` permite acompanhar). MQTT/Kafka fariam sentido com sensores reais, mas acrescentariam um serviço sem benefício para este conjunto de dados. A camada de ingestão (`ingest.ts`) recebe pacotes e é independente da origem, então trocar o leitor de arquivo por um consumidor de broker não mexe no restante.
+- **PostgreSQL + TimescaleDB para tudo.** Cadastro (relacional, com integridade) e telemetria (série temporal, com hypertable, compressão e escrita em lote) ficam no mesmo servidor, mas em tabelas com naturezas diferentes. Reduz a operação para um desafio de uma pessoa. Para 20 GB/dia seria necessário testar carga, definir retenção e provavelmente separar o armazenamento bruto (por exemplo, objeto/colunar) do banco de consulta; essa capacidade **não foi medida** aqui.
+- **Dado cru preservado, série tratada derivada.** O pacote original é guardado (`payload_original`) e a série tratada descarta leituras espúrias (-127 e 85 °C) e resolve duplicatas e pacotes atrasados. A reingestão é idempotente por chave `(dev_id, packet_ts, payload_hash)`.
+- **Consistência acima de cache.** O status e o conforto são calculados a partir do PostgreSQL, em uma fotografia (reprodução + sequência confirmada). O Redis recebe a última leitura de cada dispositivo, mas **a API ainda não o consome**: usá-lo para a visão da rede exigiria invalidação e tratamento de pacotes atrasados, e o ganho não se justificou diante das medições de desempenho abaixo.
+- **Tempo real com SSE, não WebSocket.** O fluxo é unidirecional (servidor para o navegador), funciona sobre HTTP com o cookie de sessão e reconecta sozinho. A notificação é genérica e o frontend busca os dados novamente pelas rotas REST, que aplicam as permissões por perfil. O navegador agrupa as notificações em intervalos de pelo menos 5 segundos. Cada conexão consulta o banco a cada 2 s: para muitos usuários seria preciso compartilhar essa consulta entre conexões.
+- **"Agora" é o relógio da reprodução**, o horário do último pacote processado, como pede o desafio. Por isso status e períodos não dependem do relógio real.
+- **Visão da rede para centenas de lojas.** Filtros, ordenação e paginação (máximo de 100 por página) acontecem na API, e a faixa "Resumo da rede" é uma consulta própria. O frontend renderiza apenas a página atual; **não há virtualização de lista** (é uma melhoria possível, mas a paginação já limita o DOM).
+- **Multi-tenant na API.** O perfil do usuário (administrador, gestor de cliente, gerente de lojas) filtra o que cada rota devolve; o frontend não decide permissões.
+- **Qualidade.** Testes unitários, de integração (PostgreSQL e Redis reais, em schema temporário) e E2E com Playwright; logs estruturados ECS e APM opcional (veja "Observabilidade"). Não há pipeline de CI ainda.
+- **Limitações assumidas.** Ver os avisos de segurança da seção "Acesso local" (sem limite de tentativas de login nem HTTPS) e as ressalvas de escala nas seções de ingestão e modelagem.
