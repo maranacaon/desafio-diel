@@ -1,7 +1,7 @@
 import { CartesianGrid, Line, LineChart, ReferenceArea, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { InfoNotice } from '../../../components/ui/info-notice';
 import type { EnvironmentSeries } from '../environment-api';
-import { chartData } from '../chart-data';
+import { mergeSeries } from '../chart-data';
 
 interface ChartProps {
   series: EnvironmentSeries;
@@ -11,18 +11,15 @@ interface ChartProps {
 }
 
 export function TemperatureChart({ series, min, max, timeZone }: ChartProps) {
-  const data = chartData(series.dados, series.intervalo_minutos);
-  const externalData = series.temperatura_externa.map((point) => ({
-    time: Date.parse(point.timestamp),
-    temperature: point.temperature,
-  }));
-  const times = [...data.map((point) => point.time), ...externalData.map((point) => point.time)];
+  const data = mergeSeries(series.dados, series.intervalo_minutos, series.temperatura_externa);
+  const externalCount = series.temperatura_externa.length;
+  const times = data.map((point) => point.time);
   const axisDate = new Intl.DateTimeFormat('pt-BR', { timeZone, day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
   const fullDate = new Intl.DateTimeFormat('pt-BR', { timeZone, dateStyle: 'short', timeStyle: 'short' });
   const start = Math.min(Date.parse(series.periodo.inicio), ...times);
   const end = Math.max(Date.parse(series.periodo.fim), ...times);
 
-  if (!data.length && !externalData.length) {
+  if (!data.length) {
     return <p className="py-12 text-center text-sm text-muted">Não há leituras para este período.</p>;
   }
 
@@ -76,12 +73,12 @@ export function TemperatureChart({ series, min, max, timeZone }: ChartProps) {
               activeDot={{ r: 7, fill: '#3730a3', stroke: '#ffffff', strokeWidth: 2 }}
               connectNulls={false} isAnimationActive={false} />
 
-            {externalData.length > 0 && (
-              <Line data={externalData} type="linear" dataKey="temperature" name="Temperatura externa"
+            {externalCount > 0 && (
+              <Line type="linear" dataKey="temperature" name="Temperatura externa"
                 stroke="#c2410c" strokeWidth={2} strokeDasharray="6 4"
-                dot={externalData.length === 1 ? { r: 4, fill: '#c2410c', stroke: '#ffffff', strokeWidth: 1.5 } : false}
+                dot={externalCount === 1 ? { r: 4, fill: '#c2410c', stroke: '#ffffff', strokeWidth: 1.5 } : false}
                 activeDot={{ r: 5, fill: '#c2410c', stroke: '#ffffff', strokeWidth: 1.5 }}
-                connectNulls={false} isAnimationActive={false} />
+                connectNulls isAnimationActive={false} />
             )}
           </LineChart>
         </ResponsiveContainer>
