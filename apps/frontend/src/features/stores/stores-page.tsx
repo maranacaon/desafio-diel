@@ -1,8 +1,8 @@
 import { Button } from '../../components/ui/button';
 import { DataNotice } from './components/data-notice';
-import { StoreCard } from './components/store-card';
 import { StoreFiltersPanel } from './components/store-filters';
 import { StoresSummaryBar } from './components/stores-summary';
+import { VirtualizedStoreList } from './components/virtualized-store-list';
 import { useStores } from './use-stores';
 import { useStoresSummary } from './use-stores-summary';
 
@@ -11,7 +11,7 @@ export function StoresPage({ onSessionExpired, onSelectEnvironment, revision }: 
   onSelectEnvironment: (id: string) => void;
   revision: number;
 }) {
-  const { filters, search, setSearch, state, updateFilters, setPage, retry } = useStores(onSessionExpired, revision);
+  const { filters, search, setSearch, state, updateFilters, loadMore, retry } = useStores(onSessionExpired, revision);
   const summary = useStoresSummary(filters, onSessionExpired, revision);
 
   return (
@@ -42,7 +42,7 @@ export function StoresPage({ onSessionExpired, onSelectEnvironment, revision }: 
             <div className="mb-4 flex flex-wrap items-end justify-between gap-2">
               <div>
                 <h2 className="text-lg font-semibold text-brand-950">Lojas</h2>
-                <p className="mt-1 text-sm text-muted">{state.data.paginacao.total} resultado(s)</p>
+                <p className="mt-1 text-sm text-muted">{state.data.total} resultado(s)</p>
               </div>
 
               <p className="text-xs text-muted">
@@ -54,20 +54,10 @@ export function StoresPage({ onSessionExpired, onSelectEnvironment, revision }: 
             </div>
             <DataNotice />
 
-            {state.data.dados.length === 0 ? (
+            {state.data.stores.length === 0 ? (
               <p className="rounded-2xl border border-slate-200 bg-white p-6 text-sm text-muted">Nenhuma loja encontrada para os filtros selecionados.</p>
             ) : (
-              <div className="grid items-start gap-4 md:grid-cols-2 xl:grid-cols-3">
-                {state.data.dados.map((store) => <StoreCard key={store.id} store={store} onSelectEnvironment={onSelectEnvironment} />)}
-              </div>
-            )}
-
-            {state.data.paginacao.paginas > 1 && (
-              <nav aria-label="Paginação das lojas" className="mt-6 flex flex-wrap items-center justify-center gap-4">
-                <Button type="button" disabled={filters.pagina <= 1} onClick={() => setPage(filters.pagina - 1)}>Anterior</Button>
-                <span className="text-sm text-muted">Página {filters.pagina} de {state.data.paginacao.paginas}</span>
-                <Button type="button" disabled={filters.pagina >= state.data.paginacao.paginas} onClick={() => setPage(filters.pagina + 1)}>Próxima</Button>
-              </nav>
+              <VirtualizedStoreList list={state.data} onLoadMore={loadMore} onSelectEnvironment={onSelectEnvironment} />
             )}
           </>
         )}
