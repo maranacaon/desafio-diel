@@ -36,7 +36,6 @@ export interface StoreFilters {
   periodo: Period;
   ordenar: Sort;
   ordem: 'asc' | 'desc';
-  pagina: number;
 }
 
 function record(value: unknown): value is Record<string, unknown> {
@@ -138,14 +137,16 @@ export async function getStoresSummary(
   return body;
 }
 
-export async function getStores(filters: StoreFilters, signal?: AbortSignal): Promise<StoresResponse> {
+export const STORES_PAGE_SIZE = 50;
+
+export async function getStores(filters: StoreFilters, pagina: number, signal?: AbortSignal): Promise<StoresResponse> {
   const params = new URLSearchParams({
     status: filters.status,
     periodo: filters.periodo,
     ordenar: filters.ordenar,
     ordem: filters.ordem,
-    pagina: String(filters.pagina),
-    limite: '20',
+    pagina: String(pagina),
+    limite: String(STORES_PAGE_SIZE),
   });
 
   if (filters.busca) params.set('busca', filters.busca);

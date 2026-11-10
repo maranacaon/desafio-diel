@@ -187,6 +187,61 @@ test('o tooltip do gráfico mostra as temperaturas interna e externa sincronizad
   await expect(tooltip).toContainText(/Temperatura externa\s*:\s*29 °C/);
 });
 
+test('virtualiza a lista e carrega mais lojas ao rolar', async ({ page }) => {
+  const total = 300;
+  const requestedPages: number[] = [];
+  const store = (index: number) => ({
+    id: `L${index}`, nome: `Loja ${String(index).padStart(3, '0')}`, cidade: 'Recife', uf: 'PE',
+    cliente_nome: 'Cliente E2E', fuso_horario: 'America/Recife', status: 'online',
+    conforto: { percentage: 80, coveragePercentage: 50, operatingComfortPercentage: 40 },
+    ambientes: [{ environmentId: `A${index}`, nome: 'Sala', status: 'online',
+      thermal: { operating: true, state: 'dentro', lastReadingAt: '2026-01-02T00:00:00Z', lastTemperature: 23 } }],
+  });
+
+  await page.route((url) => url.pathname === '/lojas', async (route) => {
+    const params = new URL(route.request().url()).searchParams;
+    const pagina = Number(params.get('pagina'));
+    const limite = Number(params.get('limite'));
+    requestedPages.push(pagina);
+    const dados = Array.from({ length: limite }, (_, offset) => (pagina - 1) * limite + offset + 1)
+      .filter((index) => index <= total).map(store);
+
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      headers: {
+        'access-control-allow-origin': route.request().headers().origin ?? '*',
+        'access-control-allow-credentials': 'true',
+      },
+      body: JSON.stringify({
+        dados,
+        paginacao: { pagina, limite, total, paginas: Math.ceil(total / limite) },
+        periodo: { inicio: '2026-01-01T00:00:00Z', fim: '2026-01-02T00:00:00Z', referencia: '2026-01-02T00:00:00Z' },
+      }),
+    });
+  });
+
+  await page.goto('/');
+  await page.getByLabel('E-mail').fill('gestor@example.test');
+  await page.getByLabel('Senha').fill('senha-e2e-exemplo');
+  await page.getByRole('button', { name: 'Login' }).click();
+  await expect(page.getByText(`${total} resultado(s)`)).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Loja 001' })).toBeVisible();
+
+  const cards = page.locator('[data-testid="stores-list"] article');
+  expect(await cards.count()).toBeLessThan(total / 4);
+  await expect(page.getByRole('heading', { name: 'Loja 300' })).toHaveCount(0);
+
+  // Cada carga traz 50 lojas e aumenta a página, então é preciso continuar rolando até o fim.
+  await expect.poll(async () => {
+    await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+    return page.getByText('Todas as lojas foram carregadas.').isVisible();
+  }, { timeout: 30000, intervals: [100, 200, 300] }).toBe(true);
+  expect(requestedPages.length).toBeGreaterThan(1);
+  await expect(page.getByRole('heading', { name: 'Loja 300' })).toBeVisible();
+  expect(await cards.count()).toBeLessThan(total / 4);
+});
+
 test('atualiza lojas e detalhe ao confirmar novos lotes da reprodução', async ({ page }) => {
   test.setTimeout(45000);
   const advance = async () => {

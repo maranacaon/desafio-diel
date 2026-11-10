@@ -3,7 +3,7 @@ import { getStores } from './stores-api';
 import type { StoreFilters } from './stores-api';
 
 const filters: StoreFilters = {
-  busca: 'Recife & centro', status: 'online', periodo: 'semana', ordenar: 'conforto', ordem: 'desc', pagina: 2,
+  busca: 'Recife & centro', status: 'online', periodo: 'semana', ordenar: 'conforto',   ordem: 'desc',
 };
 const result = {
   dados: [{
@@ -25,12 +25,12 @@ describe('API de lojas', () => {
     vi.stubGlobal('fetch', fetchMock);
     const controller = new AbortController();
 
-    await expect(getStores(filters, controller.signal)).resolves.toEqual(result);
+    await expect(getStores(filters, 2, controller.signal)).resolves.toEqual(result);
     const [url, options] = fetchMock.mock.calls[0];
     const params = new URL(url).searchParams;
     expect(Object.fromEntries(params)).toEqual({
       busca: filters.busca, status: 'online', periodo: 'semana',
-      ordenar: 'conforto', ordem: 'desc', pagina: '2', limite: '20',
+      ordenar: 'conforto', ordem: 'desc', pagina: '2', limite: '50',
     });
     expect(options).toMatchObject({ credentials: 'include', signal: controller.signal });
   });
@@ -39,9 +39,9 @@ describe('API de lojas', () => {
     const fetchMock = vi.fn().mockResolvedValueOnce(json(result)).mockResolvedValueOnce(json({}, 401));
     vi.stubGlobal('fetch', fetchMock);
 
-    await getStores({ ...filters, busca: '' });
+    await getStores({ ...filters, busca: '' }, 1);
     expect(new URL(fetchMock.mock.calls[0][0]).searchParams.has('busca')).toBe(false);
-    await expect(getStores(filters)).rejects.toMatchObject({ status: 401 });
+    await expect(getStores(filters, 1)).rejects.toMatchObject({ status: 401 });
   });
 
   it('apresenta erro para dados indisponíveis e respostas inválidas', async () => {
@@ -50,9 +50,9 @@ describe('API de lojas', () => {
       .mockResolvedValueOnce(json({ ...result, periodo: { ...result.periodo, referencia: 'inválida' } }));
     vi.stubGlobal('fetch', fetchMock);
 
-    await expect(getStores(filters)).rejects.toThrow('Verifique a ingestão de telemetria');
-    await expect(getStores(filters)).rejects.toThrow('resposta inválida');
-    await expect(getStores(filters)).rejects.toThrow('resposta inválida');
+    await expect(getStores(filters, 1)).rejects.toThrow('Verifique a ingestão de telemetria');
+    await expect(getStores(filters, 1)).rejects.toThrow('resposta inválida');
+    await expect(getStores(filters, 1)).rejects.toThrow('resposta inválida');
   });
 
   it('rejeita situação térmica inválida', async () => {
@@ -60,6 +60,6 @@ describe('API de lojas', () => {
       ...result, dados: [{ ...result.dados[0], ambientes: [{ ...result.dados[0].ambientes[0],
         thermal: { operating: true, state: 'fora', lastReadingAt: null, lastTemperature: null } }] }],
     })));
-    await expect(getStores(filters)).rejects.toThrow('resposta inválida');
+    await expect(getStores(filters, 1)).rejects.toThrow('resposta inválida');
   });
 });
