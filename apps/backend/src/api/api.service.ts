@@ -1,9 +1,10 @@
 import { BadRequestException, Inject, Injectable, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
 import { Pool, PoolClient } from 'pg';
-import { aggregateSeries, combineComfort, DeviceStatus, deviceStatus, environmentMetrics, environmentsMetrics } from '../metrics/metrics';
+import { aggregateSeries, combineComfort, DeviceStatus, deviceStatus, environmentsMetrics } from '../metrics/metrics';
 import { DATABASE } from './tokens';
+import { DeviceStateCache } from './device-state';
 import { AuthUser } from '../auth/auth.service';
-import { replaySnapshot } from '../telemetry/replay';
+import { replaySnapshot, ReplaySnapshot } from '../telemetry/replay';
 import { withReplayRead } from '../telemetry/replay-lock';
 
 type Period = 'dia' | 'semana' | '30dias';
@@ -48,6 +49,7 @@ function storeStatus(statuses: DeviceStatus[]): StoreStatus {
 export class ApiService {
   constructor(
     @Inject(DATABASE) private readonly pool: Pool,
+    private readonly deviceState: DeviceStateCache,
   ) {}
 
   private async period(client: PoolClient, periodo: PeriodRequest, requested?: { id: string; sequence: string }) {
@@ -68,6 +70,21 @@ export class ApiService {
     return { start: new Date(end.getTime() - days * 86400000), end, snapshot };
   }
 
+  // O status e o último pacote vêm do Redis quando o cache confere com a fotografia;
+  // conforto e demais indicadores continuam calculados no PostgreSQL.
+  private async metricsFor(client: PoolClient, ids: string[], start: Date, end: Date, snapshot: ReplaySnapshot) {
+    const metrics = await environmentsMetrics(client, ids, start, end, snapshot);
+    const cached = await this.deviceState.lastPackets(
+      snapshot, metrics.flatMap((environment) => environment.deviceId === null ? [] : [environment.deviceId]),
+    );
+    if (!cached) return metrics;
+
+    return metrics.map((environment) => {
+      const lastPacket = environment.deviceId === null ? null : cached.get(environment.deviceId) ?? null;
+      return { ...environment, status: deviceStatus(lastPacket, snapshot.now), lastPacketAt: lastPacket?.toISOString() ?? null };
+    });
+  }
+
   async listStores(options: StoreOptions, user: AuthUser) {
     return withReplayRead(this.pool, (client) => this.listStoresWithClient(client, options, user));
   }
@@ -85,7 +102,7 @@ export class ApiService {
         [stores.map((row) => row.id)],
       )
       : { rows: [] };
-    const metrics = await environmentsMetrics(client, environments.rows.map((row) => row.id), start, end, snapshot);
+    const metrics = await this.metricsFor(client, environments.rows.map((row) => row.id), start, end, snapshot);
     const storeByEnvironment = new Map(environments.rows.map((row) => [row.id, row.loja_id]));
     const statusesByStore = new Map<string, DeviceStatus[]>();
     for (const environment of metrics) {
@@ -132,17 +149,35 @@ export class ApiService {
     const { start, end, snapshot } = await this.period(client, options.periodo);
     let eligibleRows = await this.visibleStores(client, options, user);
     if (options.status !== 'todos' && eligibleRows.length) {
-      const statusRows = await client.query<{ loja_id: string; last_packet: Date | null }>(`
-        SELECT a.loja_id, (
-          SELECT max(b.packet_ts) FROM reproducao_pacotes b
-          WHERE b.reproducao_id = $2::uuid AND b.sequencia <= $3::bigint
-            AND b.dev_id = d.dev_id AND b.packet_ts <= $4::timestamptz
-        ) AS last_packet
+      const storeIds = eligibleRows.map((row) => row.id);
+      const devices = await client.query<{ loja_id: string; dev_id: string | null }>(`
+        SELECT a.loja_id, d.dev_id
         FROM ambientes a LEFT JOIN dispositivos d ON d.ambiente_id = a.id
         WHERE a.loja_id = ANY($1::text[])
-      `, [eligibleRows.map((row) => row.id), snapshot.sourceId, snapshot.sequence, snapshot.now]);
+      `, [storeIds]);
+      const cached = await this.deviceState.lastPackets(
+        snapshot, devices.rows.flatMap((row) => row.dev_id === null ? [] : [row.dev_id]),
+      );
+
+      let statusRows: { loja_id: string; last_packet: Date | null }[];
+      if (cached) {
+        statusRows = devices.rows.map((row) => ({
+          loja_id: row.loja_id, last_packet: row.dev_id === null ? null : cached.get(row.dev_id) ?? null,
+        }));
+      } else {
+        statusRows = (await client.query<{ loja_id: string; last_packet: Date | null }>(`
+          SELECT a.loja_id, (
+            SELECT max(b.packet_ts) FROM reproducao_pacotes b
+            WHERE b.reproducao_id = $2::uuid AND b.sequencia <= $3::bigint
+              AND b.dev_id = d.dev_id AND b.packet_ts <= $4::timestamptz
+          ) AS last_packet
+          FROM ambientes a LEFT JOIN dispositivos d ON d.ambiente_id = a.id
+          WHERE a.loja_id = ANY($1::text[])
+        `, [storeIds, snapshot.sourceId, snapshot.sequence, snapshot.now])).rows;
+      }
+
       const statuses = new Map<string, DeviceStatus[]>();
-      for (const row of statusRows.rows) {
+      for (const row of statusRows) {
         const values = statuses.get(row.loja_id) ?? [];
         values.push(deviceStatus(row.last_packet, snapshot.now));
         statuses.set(row.loja_id, values);
@@ -166,7 +201,7 @@ export class ApiService {
       [candidates.map((row) => row.id)],
     );
     const namesById = new Map(environmentNames.rows.map((environment) => [environment.id, environment.nome]));
-    const metrics = await environmentsMetrics(client, environmentNames.rows.map((environment) => environment.id), start, end, snapshot);
+    const metrics = await this.metricsFor(client, environmentNames.rows.map((environment) => environment.id), start, end, snapshot);
     const storeByEnvironment = new Map(environmentNames.rows.map((environment) => [environment.id, environment.loja_id]));
     const metricsByStore = new Map<string, typeof metrics>();
     for (const environment of metrics) {
@@ -242,7 +277,7 @@ export class ApiService {
   private async environmentWithClient(client: PoolClient, id: string, periodo: PeriodRequest, user: AuthUser) {
     const ambiente = await this.findEnvironment(client, id, user);
     const { start, end, snapshot } = await this.period(client, periodo);
-    const metrics = await environmentMetrics(client, id, start, end, snapshot);
+    const [metrics] = await this.metricsFor(client, [id], start, end, snapshot);
 
     return {
       ambiente,

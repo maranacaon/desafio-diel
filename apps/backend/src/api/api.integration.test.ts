@@ -292,6 +292,28 @@ test('API filtra e pagina lojas, serve ambientes e valida solicitações', async
       assert.equal((await get('/lojas?status=offline')).body.dados[0].id, 'L2');
       await pool.query('DELETE FROM reproducao_pacotes WHERE reproducao_id = $1 AND sequencia = 3', [replayId]);
 
+      const { reproducao, sequencia, referencia } = statusStores.body.periodo;
+      const cacheKeys = [`${prefix}:replay`, `${prefix}:sequence`, `${prefix}:device:D1`, `${prefix}:device:D2`];
+      const recentPacket = new Date(new Date(referencia).getTime() - 60000).toISOString();
+      const cachedState = (devId: string, timestamp: string) => JSON.stringify({ replayId: reproducao, devId, timestamp });
+      try {
+        await redis.mSet([
+          [cacheKeys[0], reproducao], [cacheKeys[1], sequencia],
+          [cacheKeys[2], cachedState('D1', recentPacket)], [cacheKeys[3], cachedState('D2', recentPacket)],
+        ]);
+        const fromCache = await get('/lojas?status=online');
+        assert.deepEqual(fromCache.body.dados.map((store: { id: string }) => store.id).sort(), ['L1', 'L2']);
+        assert.ok(fromCache.body.dados.every((store: { status: string }) => store.status === 'online'));
+
+        await redis.set(cacheKeys[1], `${sequencia}0`);
+        assert.equal((await get('/lojas?status=offline')).body.dados[0].id, 'L2');
+
+        await redis.mSet([[cacheKeys[1], sequencia]]);
+        await redis.del(cacheKeys[3]);
+        assert.equal((await get('/lojas?status=offline')).body.dados[0].id, 'L2');
+      } finally {
+        await redis.del(cacheKeys);
+      }
       const filtered = await get('/lojas?cliente=C1&busca=recife&status=online');
       assert.equal(filtered.body.paginacao.total, 1);
       assert.equal(filtered.body.dados[0].id, 'L1');

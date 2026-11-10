@@ -9,6 +9,7 @@ import { AuthController } from '../auth/auth.controller';
 import { AuthGuard } from '../auth/auth.guard';
 import { AuthService } from '../auth/auth.service';
 import { ReplayStream } from './replay-stream';
+import { DeviceStateCache } from './device-state';
 
 @Module({
   controllers: [ApiController, AuthController],
@@ -26,6 +27,7 @@ import { ReplayStream } from './replay-stream';
         return client;
       },
     },
+    DeviceStateCache,
     ApiService,
     AuthService,
     AuthGuard,
