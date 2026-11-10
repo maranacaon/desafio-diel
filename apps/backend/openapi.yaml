@@ -1,0 +1,637 @@
+openapi: 3.1.0
+info:
+  title: Celsius 360 API
+  version: 0.1.0
+  description: |
+    API do protótipo do Celsius 360 (Diel Energia). Todas as rotas de dados exigem o cookie de sessão
+    obtido em `POST /auth/login` e respeitam o perfil do usuário: o administrador vê todas as lojas, o gestor
+    as do seu cliente e o gerente somente as lojas atribuídas a ele. Recursos fora do escopo retornam 404.
+
+    **"Agora" é o relógio da reprodução** (horário do último pacote processado), não o relógio real. Os
+    períodos `dia`, `semana` e `30dias` terminam nele, e `inicio`/`fim` não podem superá-lo.
+
+    Cada resposta traz um objeto `periodo` com a fotografia consultada (`reproducao` + `sequencia`), que
+    identifica o progresso da ingestão. Esta API é para desenvolvimento local; veja o README antes de expô-la.
+servers:
+  - url: http://localhost:3000
+    description: Docker Compose ou `npm run dev:backend`
+tags:
+  - name: Saúde
+  - name: Autenticação
+  - name: Lojas
+  - name: Ambientes
+  - name: Tempo real
+security:
+  - cookieAuth: []
+
+paths:
+  /health:
+    get:
+      tags: [Saúde]
+      operationId: verificarSaude
+      summary: Verifica se o processo HTTP responde
+      description: Público. Não verifica a saúde das dependências (PostgreSQL e Redis).
+      security: []
+      responses:
+        '200':
+          description: Processo ativo.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Saude' }
+
+  /auth/login:
+    post:
+      tags: [Autenticação]
+      operationId: entrar
+      summary: Inicia uma sessão
+      description: |
+        Exige o cabeçalho `Origin` igual a `FRONTEND_ORIGIN` e corpo JSON. Em caso de sucesso, responde com o
+        usuário e define o cookie `celsius_session` (`HttpOnly`, `SameSite=Strict`, 8 horas).
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/Credenciais' }
+      responses:
+        '201':
+          description: Sessão criada.
+          headers:
+            Set-Cookie:
+              description: Cookie de sessão `celsius_session`.
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SessaoUsuario' }
+        '400': { $ref: '#/components/responses/RequisicaoInvalida' }
+        '401': { $ref: '#/components/responses/NaoAutenticado' }
+        '403': { $ref: '#/components/responses/OrigemNaoAutorizada' }
+
+  /auth/sessao:
+    get:
+      tags: [Autenticação]
+      operationId: obterSessao
+      summary: Devolve o usuário autenticado
+      responses:
+        '200':
+          description: Sessão válida.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SessaoUsuario' }
+        '401': { $ref: '#/components/responses/NaoAutenticado' }
+
+  /auth/logout:
+    post:
+      tags: [Autenticação]
+      operationId: sair
+      summary: Encerra a sessão
+      description: Exige o cabeçalho `Origin` igual a `FRONTEND_ORIGIN`. Remove o cookie de sessão.
+      responses:
+        '201':
+          description: Sessão encerrada.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [mensagem]
+                properties:
+                  mensagem: { type: string, examples: ['Sessão encerrada.'] }
+        '403': { $ref: '#/components/responses/OrigemNaoAutorizada' }
+
+  /lojas:
+    get:
+      tags: [Lojas]
+      operationId: listarLojas
+      summary: Lista lojas com status, conforto do período e ambientes
+      description: |
+        Filtros, ordenação e paginação são aplicados no servidor.
+
+        - **Status da loja:** `online` (todos os ambientes online), `offline` (ao menos um offline),
+          `sem_dados` (sem ambientes ou nenhum com dados) e `parcial` (ambientes online combinados com sem dados).
+        - **Ordenação por `conforto`:** percentual entre leituras válidas; lojas sem dados ficam no final.
+      parameters:
+        - $ref: '#/components/parameters/Cliente'
+        - $ref: '#/components/parameters/Busca'
+        - name: status
+          in: query
+          description: Filtra pelo status da loja.
+          schema:
+            type: string
+            enum: [todos, online, offline, sem_dados, parcial]
+            default: todos
+        - name: ordenar
+          in: query
+          schema:
+            type: string
+            enum: [nome, cidade, conforto]
+            default: nome
+        - name: ordem
+          in: query
+          schema:
+            type: string
+            enum: [asc, desc]
+            default: asc
+        - name: pagina
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100000, default: 1 }
+        - name: limite
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+        - $ref: '#/components/parameters/Periodo'
+        - $ref: '#/components/parameters/Inicio'
+        - $ref: '#/components/parameters/Fim'
+      responses:
+        '200':
+          description: Página de lojas.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ListaLojas' }
+        '400': { $ref: '#/components/responses/RequisicaoInvalida' }
+        '401': { $ref: '#/components/responses/NaoAutenticado' }
+        '503': { $ref: '#/components/responses/FotografiaIndisponivel' }
+
+  /lojas/resumo:
+    get:
+      tags: [Lojas]
+      operationId: resumirRede
+      summary: Resumo da rede
+      description: Total de lojas por status, total de ambientes e conforto consolidado, respeitando o escopo do perfil.
+      parameters:
+        - $ref: '#/components/parameters/Cliente'
+        - $ref: '#/components/parameters/Busca'
+        - $ref: '#/components/parameters/Periodo'
+        - $ref: '#/components/parameters/Inicio'
+        - $ref: '#/components/parameters/Fim'
+      responses:
+        '200':
+          description: Resumo da rede.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ResumoRede' }
+        '400': { $ref: '#/components/responses/RequisicaoInvalida' }
+        '401': { $ref: '#/components/responses/NaoAutenticado' }
+        '503': { $ref: '#/components/responses/FotografiaIndisponivel' }
+
+  /ambientes/{id}:
+    get:
+      tags: [Ambientes]
+      operationId: obterAmbiente
+      summary: Resumo de um ambiente
+      description: Cadastro, dispositivo, status, situação térmica atual e conforto do período.
+      parameters:
+        - $ref: '#/components/parameters/AmbienteId'
+        - $ref: '#/components/parameters/Periodo'
+        - $ref: '#/components/parameters/Inicio'
+        - $ref: '#/components/parameters/Fim'
+      responses:
+        '200':
+          description: Ambiente e indicadores.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DetalheAmbiente' }
+        '400': { $ref: '#/components/responses/RequisicaoInvalida' }
+        '401': { $ref: '#/components/responses/NaoAutenticado' }
+        '404': { $ref: '#/components/responses/NaoEncontrado' }
+        '503': { $ref: '#/components/responses/FotografiaIndisponivel' }
+
+  /ambientes/{id}/serie:
+    get:
+      tags: [Ambientes]
+      operationId: obterSerieAmbiente
+      summary: Série de temperatura de um ambiente
+      description: |
+        Médias, mínimos e máximos em intervalos UTC: 5 minutos para até 1 dia, 30 minutos para até 7 dias e
+        2 horas acima disso. Intervalos sem leituras **não** geram pontos: quem consome deve identificar as
+        lacunas. Inclui a temperatura externa horária (Open-Meteo) da cidade da loja, quando carregada.
+
+        `reproducao` e `sequencia` devem ser enviados juntos para consultar a mesma fotografia de uma
+        resposta anterior; sem eles, usa-se o último lote confirmado.
+      parameters:
+        - $ref: '#/components/parameters/AmbienteId'
+        - $ref: '#/components/parameters/Periodo'
+        - $ref: '#/components/parameters/Inicio'
+        - $ref: '#/components/parameters/Fim'
+        - name: reproducao
+          in: query
+          description: ID da reprodução (UUID). Exige `sequencia`.
+          schema: { type: string, format: uuid }
+        - name: sequencia
+          in: query
+          description: Sequência do lote confirmado. Exige `reproducao`.
+          schema: { type: string, pattern: '^[1-9][0-9]{0,18}$' }
+      responses:
+        '200':
+          description: Série agregada.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SerieAmbiente' }
+        '400': { $ref: '#/components/responses/RequisicaoInvalida' }
+        '401': { $ref: '#/components/responses/NaoAutenticado' }
+        '404': { $ref: '#/components/responses/NaoEncontrado' }
+        '503': { $ref: '#/components/responses/FotografiaIndisponivel' }
+
+  /reproducao/eventos:
+    get:
+      tags: [Tempo real]
+      operationId: acompanharReproducao
+      summary: Notificações de progresso da ingestão (SSE)
+      description: |
+        Fluxo Server-Sent Events. A API consulta a fotografia confirmada a cada 2 segundos por conexão. Os eventos
+        não carregam dados: o cliente deve buscar novamente as rotas REST.
+
+        | Evento | Significado |
+        | --- | --- |
+        | `atualizacao` | A fotografia mudou (também enviado no início e após reconexão). |
+        | `heartbeat` | Sem mudanças. |
+        | `sessao-expirada` | A sessão expirou ou foi revogada; o fluxo é encerrado. |
+        | `indisponivel` | Falha ao consultar o progresso; o fluxo é encerrado. |
+      responses:
+        '200':
+          description: Fluxo de eventos.
+          content:
+            text/event-stream:
+              schema: { type: string }
+        '401': { $ref: '#/components/responses/NaoAutenticado' }
+
+components:
+  securitySchemes:
+    cookieAuth:
+      type: apiKey
+      in: cookie
+      name: celsius_session
+      description: Cookie definido por `POST /auth/login`.
+
+  parameters:
+    Cliente:
+      name: cliente
+      in: query
+      description: ID exato do cliente.
+      schema: { type: string, minLength: 1, maxLength: 200 }
+    Busca:
+      name: busca
+      in: query
+      description: Parte do nome da loja, da cidade ou do cliente, sem distinguir maiúsculas.
+      schema: { type: string, minLength: 1, maxLength: 200 }
+    Periodo:
+      name: periodo
+      in: query
+      description: Período terminado no relógio da reprodução. Não pode ser combinado com `inicio` e `fim`.
+      schema:
+        type: string
+        enum: [dia, semana, 30dias]
+        default: dia
+    Inicio:
+      name: inicio
+      in: query
+      description: |
+        Início do intervalo personalizado `[inicio, fim)`, em ISO 8601 com fuso explícito. Exige `fim`;
+        duração máxima de 30 dias e `fim` até o relógio da reprodução.
+      schema: { type: string, format: date-time }
+    Fim:
+      name: fim
+      in: query
+      description: Fim (exclusivo) do intervalo personalizado, em ISO 8601 com fuso explícito. Exige `inicio`.
+      schema: { type: string, format: date-time }
+    AmbienteId:
+      name: id
+      in: path
+      required: true
+      description: ID do ambiente (por exemplo, `AMB-001`).
+      schema: { type: string }
+
+  responses:
+    RequisicaoInvalida:
+      description: Parâmetros ou corpo inválidos.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Erro' }
+    NaoAutenticado:
+      description: Sessão ausente, inválida ou expirada (ou credenciais incorretas no login).
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Erro' }
+    OrigemNaoAutorizada:
+      description: O cabeçalho `Origin` não corresponde a `FRONTEND_ORIGIN`.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Erro' }
+    NaoEncontrado:
+      description: Ambiente inexistente ou fora do escopo do perfil.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Erro' }
+    FotografiaIndisponivel:
+      description: Nenhum lote confirmado (execute a ingestão) ou fotografia solicitada removida.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Erro' }
+
+  schemas:
+    Erro:
+      type: object
+      required: [statusCode, message]
+      properties:
+        statusCode: { type: integer }
+        message:
+          oneOf:
+            - type: string
+            - type: array
+              items: { type: string }
+        error: { type: string }
+
+    Saude:
+      type: object
+      additionalProperties: false
+      required: [status, service, timestamp]
+      properties:
+        status: { type: string, const: ok }
+        service: { type: string, examples: [celsius-backend] }
+        timestamp: { type: string, format: date-time }
+
+    Credenciais:
+      type: object
+      additionalProperties: false
+      required: [email, senha]
+      properties:
+        email: { type: string, maxLength: 254 }
+        senha: { type: string, minLength: 1, maxLength: 256 }
+
+    Usuario:
+      type: object
+      additionalProperties: false
+      required: [id, nome, perfil, cliente_id]
+      properties:
+        id: { type: string }
+        nome: { type: string }
+        perfil:
+          type: string
+          enum: [admin_diel, gestor_cliente, gerente_loja]
+        cliente_id:
+          type: [string, 'null']
+          description: Nulo para o administrador da Diel.
+
+    SessaoUsuario:
+      type: object
+      additionalProperties: false
+      required: [usuario]
+      properties:
+        usuario: { $ref: '#/components/schemas/Usuario' }
+
+    HorarioFuncionamento:
+      type: object
+      description: Por dia da semana (`seg`, `ter`, ...), o par `[abertura, fechamento]` local ou nulo se fechado.
+      additionalProperties:
+        oneOf:
+          - type: 'null'
+          - type: array
+            prefixItems:
+              - { type: string, examples: ['09:00'] }
+              - { type: string, examples: ['22:00'] }
+            minItems: 2
+            maxItems: 2
+
+    Periodo:
+      type: object
+      description: Janela consultada e fotografia da ingestão usada.
+      additionalProperties: false
+      required: [inicio, fim, referencia, reproducao, sequencia]
+      properties:
+        inicio: { type: string, format: date-time }
+        fim: { type: string, format: date-time }
+        referencia:
+          type: string
+          format: date-time
+          description: Relógio da reprodução (horário do último pacote do lote confirmado).
+        reproducao: { type: string, format: uuid }
+        sequencia: { type: string, description: Sequência do lote confirmado. }
+
+    Status:
+      type: string
+      description: |
+        `online` se o último pacote tem até 15 minutos; `offline` se mais antigo; `sem_dados` se não há pacote
+        até a referência.
+      enum: [online, offline, sem_dados]
+
+    StatusLoja:
+      type: string
+      enum: [online, offline, sem_dados, parcial]
+
+    Conforto:
+      type: object
+      description: |
+        Tempos em segundos dentro do horário de funcionamento. `percentage` é o tempo na faixa sobre o tempo
+        coberto por leituras; `coveragePercentage` é o tempo coberto sobre o de funcionamento;
+        `operatingComfortPercentage` é o tempo na faixa sobre o de funcionamento. Nulos quando não há base de cálculo.
+      additionalProperties: false
+      required:
+        - coveredSeconds
+        - comfortableSeconds
+        - operatingSeconds
+        - percentage
+        - coveragePercentage
+        - operatingComfortPercentage
+      properties:
+        coveredSeconds: { type: number }
+        comfortableSeconds: { type: number }
+        operatingSeconds: { type: number }
+        percentage: { type: [number, 'null'] }
+        coveragePercentage: { type: [number, 'null'] }
+        operatingComfortPercentage: { type: [number, 'null'] }
+
+    IndicadoresAmbienteBase:
+      type: object
+      required: [environmentId, deviceId, status, lastPacketAt, thermal, comfort]
+      properties:
+        environmentId: { type: string }
+        deviceId: { type: [string, 'null'] }
+        status: { $ref: '#/components/schemas/Status' }
+        lastPacketAt:
+          type: [string, 'null']
+          format: date-time
+        thermal:
+          type: object
+          description: |
+            Situação térmica atual: `dentro` ou `fora` da faixa se a última leitura válida tem até 12 minutos;
+            `desconhecido` caso contrário. Não indica se o ar-condicionado está ligado.
+          additionalProperties: false
+          required: [operating, state, lastReadingAt, lastTemperature]
+          properties:
+            operating:
+              type: boolean
+              description: A referência está dentro do horário de funcionamento do ambiente.
+            state:
+              type: string
+              enum: [dentro, fora, desconhecido]
+            lastReadingAt:
+              type: [string, 'null']
+              format: date-time
+            lastTemperature:
+              type: [number, 'null']
+        comfort: { $ref: '#/components/schemas/Conforto' }
+
+    IndicadoresAmbiente:
+      allOf:
+        - $ref: '#/components/schemas/IndicadoresAmbienteBase'
+      unevaluatedProperties: false
+
+    AmbienteDaLoja:
+      allOf:
+        - $ref: '#/components/schemas/IndicadoresAmbienteBase'
+        - type: object
+          required: [nome]
+          properties:
+            nome: { type: string }
+      unevaluatedProperties: false
+
+    Loja:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - nome
+        - cidade
+        - uf
+        - cliente_id
+        - cliente_nome
+        - latitude
+        - longitude
+        - fuso_horario
+        - horario_funcionamento
+        - status
+        - conforto
+        - ambientes
+      properties:
+        id: { type: string }
+        nome: { type: string }
+        cidade: { type: string }
+        uf: { type: string }
+        cliente_id: { type: string }
+        cliente_nome: { type: string }
+        latitude: { type: number }
+        longitude: { type: number }
+        fuso_horario: { type: string, examples: [America/Recife] }
+        horario_funcionamento: { $ref: '#/components/schemas/HorarioFuncionamento' }
+        status: { $ref: '#/components/schemas/StatusLoja' }
+        conforto: { $ref: '#/components/schemas/Conforto' }
+        ambientes:
+          type: array
+          items: { $ref: '#/components/schemas/AmbienteDaLoja' }
+
+    ListaLojas:
+      type: object
+      additionalProperties: false
+      required: [dados, paginacao, periodo]
+      properties:
+        dados:
+          type: array
+          items: { $ref: '#/components/schemas/Loja' }
+        paginacao:
+          type: object
+          additionalProperties: false
+          required: [pagina, limite, total, paginas]
+          properties:
+            pagina: { type: integer }
+            limite: { type: integer }
+            total: { type: integer, description: Total de lojas após os filtros. }
+            paginas: { type: integer }
+        periodo: { $ref: '#/components/schemas/Periodo' }
+
+    ResumoRede:
+      type: object
+      additionalProperties: false
+      required: [lojas, ambientes, conforto, periodo]
+      properties:
+        lojas:
+          type: object
+          additionalProperties: false
+          required: [total, online, offline, parcial, sem_dados]
+          properties:
+            total: { type: integer }
+            online: { type: integer }
+            offline: { type: integer }
+            parcial: { type: integer }
+            sem_dados: { type: integer }
+        ambientes:
+          type: object
+          additionalProperties: false
+          required: [total]
+          properties:
+            total: { type: integer }
+        conforto: { $ref: '#/components/schemas/Conforto' }
+        periodo: { $ref: '#/components/schemas/Periodo' }
+
+    Ambiente:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - nome
+        - loja_id
+        - conforto_min_c
+        - conforto_max_c
+        - horario_funcionamento
+        - loja_nome
+        - cidade
+        - uf
+        - fuso_horario
+        - dev_id
+      properties:
+        id: { type: string }
+        nome: { type: string }
+        loja_id: { type: string }
+        conforto_min_c: { type: number, description: 'Limite inferior da faixa de conforto, em °C (inclusivo).' }
+        conforto_max_c: { type: number, description: 'Limite superior da faixa de conforto, em °C (inclusivo).' }
+        horario_funcionamento: { $ref: '#/components/schemas/HorarioFuncionamento' }
+        loja_nome: { type: string }
+        cidade: { type: string }
+        uf: { type: string }
+        fuso_horario: { type: string }
+        dev_id:
+          type: [string, 'null']
+          description: Dispositivo que monitora o ambiente.
+
+    DetalheAmbiente:
+      type: object
+      additionalProperties: false
+      required: [ambiente, indicadores, periodo]
+      properties:
+        ambiente: { $ref: '#/components/schemas/Ambiente' }
+        indicadores: { $ref: '#/components/schemas/IndicadoresAmbiente' }
+        periodo: { $ref: '#/components/schemas/Periodo' }
+
+    SerieAmbiente:
+      type: object
+      additionalProperties: false
+      required: [dados, temperatura_externa, intervalo_minutos, periodo]
+      properties:
+        dados:
+          type: array
+          description: Intervalos com leituras, em ordem cronológica. Intervalos ausentes são lacunas.
+          items:
+            type: object
+            additionalProperties: false
+            required: [timestamp, average, minimum, maximum, samples]
+            properties:
+              timestamp:
+                type: string
+                format: date-time
+                description: Início do intervalo (UTC).
+              average: { type: number }
+              minimum: { type: number }
+              maximum: { type: number }
+              samples: { type: integer }
+        temperatura_externa:
+          type: array
+          description: Temperatura horária estimada (Open-Meteo) para a cidade da loja; vazia se não carregada.
+          items:
+            type: object
+            additionalProperties: false
+            required: [timestamp, temperature]
+            properties:
+              timestamp: { type: string, format: date-time }
+              temperature: { type: number }
+        intervalo_minutos:
+          type: integer
+          enum: [5, 30, 120]
+        periodo: { $ref: '#/components/schemas/Periodo' }
