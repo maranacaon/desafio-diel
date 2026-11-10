@@ -1,7 +1,7 @@
 import { resolve } from 'node:path';
 import { createClient } from 'redis';
 import { createPool } from '../database/db';
-import { ingest } from './ingest';
+import { ingest, IngestProgress } from './ingest';
 
 function integerSetting(name: string, fallback: number, min: number, max: number): number {
   const raw = process.env[name];
@@ -26,6 +26,8 @@ async function main(): Promise<void> {
     batchSize: integerSetting('INGEST_BATCH_SIZE', 500, 1, 5000),
     delayMs: integerSetting('INGEST_DELAY_MS', 0, 0, 60000),
     cachePrefix: process.env.INGEST_CACHE_PREFIX ?? 'celsius:telemetry',
+    onProgress: ({ batch, packets, processed, reference }: IngestProgress) =>
+      console.log(`Lote ${batch}: ${packets} pacotes (${processed} no total), referência ${reference}`),
   };
 
   if (!options.cachePrefix) throw new Error('INGEST_CACHE_PREFIX não pode estar vazio.');

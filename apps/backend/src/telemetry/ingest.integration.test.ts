@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { Pool } from 'pg';
 import { createClient } from 'redis';
-import { ingest } from './ingest';
+import { ingest, IngestProgress } from './ingest';
 import { aggregateSeries, environmentMetrics } from '../metrics/metrics';
 import { replaySnapshot } from './replay';
 import { removeReplays } from './retention';
@@ -57,8 +57,11 @@ test('ingestão é idempotente e não substitui estado por pacote atrasado', asy
 
     await writeFile(file, [newest, newest, sameTimeDifferentValue, delayed].join('\n'));
 
+    const progress: IngestProgress[] = [];
     const options = { path: file, batchSize: 2, delayMs: 0, cachePrefix: prefix };
-    assert.equal(await ingest(pool, redis, options), 4);
+    assert.equal(await ingest(pool, redis, { ...options, onProgress: (item) => progress.push(item) }), 4);
+    assert.deepEqual(progress.map(({ batch, packets, processed }) => [batch, packets, processed]), [[1, 2, 2], [2, 2, 4]]);
+    assert.ok(progress.every((item) => !Number.isNaN(Date.parse(item.reference))));
 
     await redis.del([`${prefix}:device:TEST`, `${prefix}:clock`, `${prefix}:replay`, `${prefix}:sequence`]);
     assert.equal(await ingest(pool, redis, options), 4);

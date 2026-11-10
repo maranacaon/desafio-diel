@@ -36,11 +36,19 @@ redis.call('SET', ARGV[2] .. ':sequence', ARGV[5])
 return #records
 `;
 
+export interface IngestProgress {
+  batch: number;
+  packets: number;
+  processed: number;
+  reference: string;
+}
+
 export interface IngestOptions {
   path: string;
   batchSize: number;
   delayMs: number;
   cachePrefix: string;
+  onProgress?: (progress: IngestProgress) => void;
 }
 
 export async function ingest(pool: Pool, redis: RedisClient, options: IngestOptions): Promise<number> {
@@ -111,6 +119,7 @@ export async function ingest(pool: Pool, redis: RedisClient, options: IngestOpti
 
     let batch: Packet[] = [];
     let lineNumber = 0;
+    let batches = 0;
     const lines = createInterface({ input: createReadStream(copyPath, { encoding: 'utf8' }), crlfDelay: Infinity });
 
     for await (const line of lines) {
@@ -125,13 +134,21 @@ export async function ingest(pool: Pool, redis: RedisClient, options: IngestOpti
       if (batch.length === options.batchSize) {
         await persistBatch(client, redis, batch, options.cachePrefix, replayId, sourceId, materialized);
         materialized = Math.max(materialized, batch[batch.length - 1].sequence);
+        options.onProgress?.({
+          batch: ++batches, packets: batch.length, processed: lineNumber, reference: batch[batch.length - 1].timestamp,
+        });
         batch = [];
 
         if (options.delayMs > 0) await sleep(options.delayMs);
       }
     }
 
-    if (batch.length > 0) await persistBatch(client, redis, batch, options.cachePrefix, replayId, sourceId, materialized);
+    if (batch.length > 0) {
+      await persistBatch(client, redis, batch, options.cachePrefix, replayId, sourceId, materialized);
+      options.onProgress?.({
+        batch: ++batches, packets: batch.length, processed: lineNumber, reference: batch[batch.length - 1].timestamp,
+      });
+    }
 
     return lineNumber;
   } finally {
