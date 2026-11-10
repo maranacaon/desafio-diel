@@ -11,6 +11,7 @@ import { AppModule } from '../app.module';
 import { DATABASE, REDIS } from './tokens';
 import { hashPassword } from '../auth/password';
 import { changePassword } from '../auth/change-password';
+import { assertContract } from './openapi-contract';
 
 test('API filtra e pagina lojas, serve ambientes e valida solicitações', async () => {
   const connectionString = process.env.DATABASE_URL;
@@ -122,7 +123,11 @@ test('API filtra e pagina lojas, serve ambientes e valida solicitações', async
       const session = await fetch(`${base}/auth/sessao`, { headers: { Cookie: sessionCookie } });
       assert.equal(session.status, 200);
       assert.equal(session.headers.get('cache-control'), 'no-store');
-      assert.equal((await session.json()).usuario.id, 'U1');
+      const sessionBody = await session.json();
+      assert.equal(sessionBody.usuario.id, 'U1');
+      assertContract('GET', '/auth/sessao', 200, sessionBody);
+      assertContract('POST', '/auth/login', 201, { usuario: sessionBody.usuario });
+      assertContract('POST', '/auth/login', 401, await invalidLogin.json());
 
       const streamLogin = await login('gestor@example.test', password);
       const streamCookie = streamLogin.headers.get('set-cookie')?.split(';')[0];
@@ -190,7 +195,9 @@ test('API filtra e pagina lojas, serve ambientes e valida solicitações', async
 
       const get = async (path: string) => {
         const response = await fetch(`${base}${path}`, { headers: { Cookie: sessionCookie } });
-        return { status: response.status, body: await response.json() };
+        const body = await response.json();
+        assertContract('GET', path, response.status, body);
+        return { status: response.status, body };
       };
 
       const first = await get('/lojas?limite=1&ordenar=nome&ordem=desc');

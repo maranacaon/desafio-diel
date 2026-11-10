@@ -106,6 +106,8 @@ O teste inicia sua própria API em `127.0.0.1:3197` e o Vite em `127.0.0.1:5197`
 
 Execute o backend com `npm run dev:backend` depois de iniciar PostgreSQL e Redis, aplicar as migrations, carregar o cadastro, definir senhas e executar a ingestão. As rotas de dados exigem sessão autenticada e respeitam o perfil do usuário.
 
+O contrato da API está em [`apps/backend/openapi.yaml`](apps/backend/openapi.yaml) (OpenAPI 3.1). Para visualizá-lo, abra o arquivo no [Swagger Editor](https://editor.swagger.io) ou em uma extensão de OpenAPI do VS Code. Os testes de integração validam as respostas reais contra esse contrato, e `openapi.test.ts` garante que as rotas dos controllers e as documentadas sejam as mesmas, então o documento não fica defasado sem quebrar o `npm run test`.
+
 ### Acesso local
 
 Após `npm run db:seed`, defina uma senha individual para cada usuário de demonstração usando `npm run auth:senha -- <ID>`, por exemplo `USR-001`. O comando exige terminal interativo, pede a senha duas vezes sem exibi-la e não a recebe como argumento. O limite é de 12 a 256 unidades UTF-16 (alguns emojis e caracteres compostos ocupam mais de uma). O banco guarda somente o hash com salt (scrypt); a troca encerra sessões anteriores. O seed não redefine senhas. Os e-mails e IDs dos usuários estão no arquivo de cadastro fornecido; não inclua senhas nele.

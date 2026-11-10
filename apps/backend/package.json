@@ -14,7 +14,7 @@
     "metrics": "node --env-file=../../.env -r ts-node/register src/metrics/metrics-cli.ts",
     "benchmark:stores": "node --env-file=../../.env -r ts-node/register src/api/stores-benchmark.ts",
     "auth:senha": "node --env-file=../../.env -r ts-node/register src/auth/set-password.ts",
-    "test": "node --test -r ts-node/register src/telemetry/packet.test.ts src/metrics/metrics.test.ts src/auth/read-password.test.ts src/weather/weather.test.ts src/observability/observability.test.ts",
+    "test": "node --test -r ts-node/register src/telemetry/packet.test.ts src/metrics/metrics.test.ts src/auth/read-password.test.ts src/weather/weather.test.ts src/observability/observability.test.ts src/api/openapi.test.ts",
     "test:integration": "node --env-file=../../.env --test -r ts-node/register src/telemetry/ingest.integration.test.ts src/metrics/metrics.integration.test.ts src/api/api.integration.test.ts src/weather/weather.integration.test.ts"
   },
   "dependencies": {
@@ -34,9 +34,12 @@
     "@types/express": "^5.0.0",
     "@types/node": "^22.10.5",
     "@types/pg": "^8.11.10",
+    "ajv": "^8.20.0",
+    "ajv-formats": "^3.0.1",
     "jest": "^29.7.0",
     "ts-jest": "^29.2.5",
     "ts-node": "^10.9.2",
-    "typescript": "^5.7.2"
+    "typescript": "^5.7.2",
+    "yaml": "^2.9.1"
   }
 }
