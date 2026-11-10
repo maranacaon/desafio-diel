@@ -4,7 +4,7 @@ Implementação de uma versão reduzida da plataforma Celsius 360 (monitoramento
 
 ## Status
 
-Todas as funcionalidades obrigatórias e desejáveis do desafio estão implementadas:
+Todas as funcionalidades obrigatórias e desejáveis do desafio estão implementadas, exceto as listadas em "Não implementado" abaixo:
 
 - `apps/frontend`: React + Vite + TypeScript, com as telas de visão da rede e de detalhe do ambiente, na identidade visual da Diel;
 - `apps/backend`: NestJS + TypeScript, com ingestão idempotente, tratamento das amostras, API REST autenticada por perfil e SSE;
@@ -13,7 +13,10 @@ Todas as funcionalidades obrigatórias e desejáveis do desafio estão implement
 - histórico horário de temperatura externa via Open-Meteo, exibido no gráfico do ambiente;
 - atualização do dashboard durante a ingestão, com notificações SSE autenticadas;
 - logs estruturados em JSON (ECS) e Elastic APM opcional, com stack local por perfil do Compose;
-- orquestração com Docker Compose: banco, Redis, API e frontend sobem com `docker compose up --build`.
+- orquestração com Docker Compose: banco, Redis, API e frontend sobem com `docker compose up --build`;
+- lista de lojas virtualizada (TanStack Virtual), testes unitários, de integração e E2E, e CI no GitHub Actions.
+
+Não implementado: ingestão por MQTT/Kafka (os dados são reproduzidos a partir do arquivo fornecido), alertas de falha com o respectivo teste E2E de recepção, e WebSocket (o tempo real usa SSE). As justificativas estão em "Principais decisões e trade-offs".
 
 Limitações conhecidas estão descritas nas seções de cada tema e resumidas em "Arquitetura".
 
@@ -89,7 +92,7 @@ Execute os testes unitários do frontend com `npm run test --workspace=@celsius/
 
 ### Teste de ponta a ponta
 
-O teste E2E usa Playwright e Chromium para verificar login inválido e válido, autorização por perfil, busca, navegação pelo detalhe e tabela histórica, troca de período, persistência da sessão, saída e atualizações após novos lotes e reconexão. Ele usa a API NestJS real com dados fictícios em um schema PostgreSQL temporário; os lotes de teste são inseridos nesse schema, sem alterar cadastros ou usuários da aplicação. Ainda não cobre a recepção de alertas, pois essa funcionalidade não foi implementada.
+O teste E2E usa Playwright e Chromium para verificar login inválido e válido, autorização por perfil, busca, navegação pelo detalhe e tabela histórica, troca de período, persistência da sessão, saída, atualizações após novos lotes e reconexão, a sincronia do tooltip do gráfico (temperaturas interna e externa) e a virtualização da lista (300 lojas simuladas, com apenas uma fração no DOM e carregamento ao rolar). Ele usa a API NestJS real com dados fictícios em um schema PostgreSQL temporário; os lotes de teste são inseridos nesse schema, sem alterar cadastros ou usuários da aplicação. Ainda não cobre a recepção de alertas, pois essa funcionalidade não foi implementada.
 
 Com o `.env` configurado e o PostgreSQL/TimescaleDB e Redis ativos, execute:
 
@@ -158,7 +161,7 @@ O benchmark valida o total e tamanho da página, mas usa dados mais esparsos que
 Na execução mais recente, com a massa padrão, a mediana de três medições após aquecimento foi:
 
 | Cenário | Mediana |
-| --- | ---: | ---: |
+| --- | ---: |
 | Nome, último dia | 26 ms |
 | Cliente, última semana | 27 ms |
 | Status online, último dia | 22 ms |
@@ -179,8 +182,6 @@ Na mesma execução mais recente, o detalhe do ambiente A1-1 teve estas medianas
 Esses resultados não justificam, por si só, otimizar a consulta do detalhe. O carregamento combinado mede respostas HTTP sequenciais no servidor local, não renderização do navegador. Os dados sintéticos têm uma leitura por hora, contra amostras mais frequentes no arquivo real; o benchmark também não simula usuários simultâneos, SSE, ingestão concorrente ou variações de hardware e rede. Os tempos são referências locais, não uma garantia de desempenho em produção.
 
 Cada ambiente retornado em `GET /lojas` inclui `thermal`: horário de funcionamento (`operating`), situação térmica (`state`), e data e valor da última leitura válida (`lastReadingAt` e `lastTemperature`). Os cartões contam separadamente os ambientes fora da faixa e com situação desconhecida, em funcionamento e fora do horário.
-
-Ainda falta documentação OpenAPI.
 
 ### Atualizações da reprodução
 
