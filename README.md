@@ -222,8 +222,8 @@ A stack roda em modo de demonstração: nó único, segurança do Elasticsearch 
 - **Logs em JSON no stdout** seguem o princípio de logs como fluxo de eventos: a coleta (Filebeat, Elastic Agent ou o driver do Docker) fica fora da aplicação, e o `trace.id` permite abrir o log a partir de uma transação no Kibana. Não adicionei uma biblioteca de log (Pino, Winston): o formato é pequeno e testado, e evita uma dependência a mais.
 - **O middleware de requisições vive em `main.ts`**, não no módulo, para não gerar ruído nos testes de integração e E2E.
 - **Agente opt-in**: o agente instrumenta módulos ao serem carregados, então precisa ser o primeiro import de `main.ts`. Ele fica desativado por padrão para o `docker compose up` e os testes não dependerem da stack Elastic.
-- **Não instrumentado**: o frontend (sem APM de navegador), os scripts de terminal (ingestão e clima) e o fluxo SSE, registrado apenas quando a conexão é encerrada.
-- Os eventos de ingestão e da reprodução ainda usam `console`; migrá-los para o mesmo formato é um próximo passo.
+- **Não instrumentado**: o frontend (sem APM de navegador) e o fluxo SSE, registrado apenas quando a conexão é encerrada. Os scripts de terminal de ingestão e clima não enviam traços ao APM, mas emitem o mesmo formato ECS, com `service.name` próprio (`celsius-360-ingest` e `celsius-360-weather`) e, na ingestão, um evento por lote (`event.action`, `celsius.batch`, `celsius.packets`, `celsius.processed`).
+- Os demais scripts utilitários (migração, seed, métricas, retenção, benchmark) continuam imprimindo texto simples, pois sua saída é feita para leitura no terminal.
 
 ## Ingestão de telemetria
 

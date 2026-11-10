@@ -4,6 +4,7 @@ import { afterEach, describe, it } from 'node:test';
 import type { Request, Response } from 'express';
 import { AppLogger, writeLog } from './logger';
 import { requestLogging } from './request-logging';
+import { createScriptLogger } from './script-logger';
 
 const original = process.stdout.write;
 const originalLevel = process.env.LOG_LEVEL;
@@ -40,6 +41,21 @@ describe('logger estruturado', () => {
     assert.equal(entry['service.name'], 'celsius-360-api');
     assert.equal(entry['ecs.version'], '8.11.0');
     assert.ok(Number.isFinite(Date.parse(entry['@timestamp'] as string)));
+  });
+
+  it('registra logs de scripts com o nome do próprio serviço', () => {
+    const [info, failure] = capture(() => {
+      const log = createScriptLogger('celsius-360-ingest');
+      log.info('Lote 1', { 'celsius.batch': 1 });
+      log.error('Falha na ingestão', new TypeError('quebrou'));
+    });
+
+    assert.equal(info['service.name'], 'celsius-360-ingest');
+    assert.equal(info['celsius.batch'], 1);
+    assert.equal(failure['log.level'], 'error');
+    assert.equal(failure['service.name'], 'celsius-360-ingest');
+    assert.equal(failure['error.type'], 'TypeError');
+    assert.equal(failure['error.message'], 'quebrou');
   });
 
   it('respeita LOG_LEVEL', () => {
