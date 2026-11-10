@@ -1,7 +1,10 @@
 import { resolve } from 'node:path';
 import { createClient } from 'redis';
 import { createPool } from '../database/db';
+import { createScriptLogger } from '../observability/script-logger';
 import { ingest, IngestProgress } from './ingest';
+
+const log = createScriptLogger('celsius-360-ingest');
 
 function integerSetting(name: string, fallback: number, min: number, max: number): number {
   const raw = process.env[name];
@@ -27,7 +30,10 @@ async function main(): Promise<void> {
     delayMs: integerSetting('INGEST_DELAY_MS', 0, 0, 60000),
     cachePrefix: process.env.INGEST_CACHE_PREFIX ?? 'celsius:telemetry',
     onProgress: ({ batch, packets, processed, reference }: IngestProgress) =>
-      console.log(`Lote ${batch}: ${packets} pacotes (${processed} no total), referência ${reference}`),
+      log.info(`Lote ${batch}: ${packets} pacotes (${processed} no total), referência ${reference}`, {
+        'event.action': 'ingest-batch', 'celsius.batch': batch, 'celsius.packets': packets,
+        'celsius.processed': processed, 'celsius.reference': reference,
+      }),
   };
 
   if (!options.cachePrefix) throw new Error('INGEST_CACHE_PREFIX não pode estar vazio.');
@@ -35,12 +41,12 @@ async function main(): Promise<void> {
   const pool = createPool();
   const redis = createClient({ url });
 
-  redis.on('error', (error) => console.error('Erro Redis:', error));
+  redis.on('error', (error) => log.error('Erro Redis', error));
 
   try {
     await redis.connect();
     const count = await ingest(pool, redis, options);
-    console.log(`Ingestão concluída: ${count} pacotes processados.`);
+    log.info(`Ingestão concluída: ${count} pacotes processados.`, { 'event.action': 'ingest-done', 'celsius.processed': count });
   } finally {
     if (redis.isOpen) await redis.quit();
     await pool.end();
@@ -48,6 +54,6 @@ async function main(): Promise<void> {
 }
 
 main().catch((error: unknown) => {
-  console.error('Falha na ingestão:', error);
+  log.error('Falha na ingestão', error);
   process.exitCode = 1;
 });
